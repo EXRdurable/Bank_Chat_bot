@@ -1,193 +1,61 @@
 # BankChatbot
 
-BankChatbot is a simple banking assistant built with FastAPI, React, PostgreSQL, and a small intent-classification model.
+## System Information
 
-## What It Can Do
+BankChatbot is a banking assistant built with:
 
-- Register and log in users
-- Check account balance
-- Send money to another user
-- Show recent transactions
-- Create support tickets
-- Store and answer bank policy questions
+- FastAPI for the backend API
+- React for the frontend client
+- PostgreSQL for user, transaction, ticket, policy, and chat log storage
+- A local intent-classification service for routing banking requests
+- Ollama as an optional response rewriter for policy answers
+
+The system supports user authentication, balance checks, money transfers, transaction history, support ticket creation, and bank policy question answering.
 
 ## How It Works
 
-1. The frontend sends a message to the backend.
-2. The backend classifies the message intent.
-3. Based on the intent, it either:
-   - runs a banking action
-   - creates a support ticket
-   - looks up bank policies and answers the question
+1. A user signs in and sends a message from the frontend.
+2. The backend authenticates the request and passes the message to the chat service.
+3. The intent classifier identifies the banking intent from the message.
+4. Based on the detected intent, the backend:
+   - returns account information
+   - prepares and confirms money transfers
+   - shows recent transaction history
+   - creates support tickets
+   - retrieves matching bank policies from the database
+5. For policy questions, the system searches stored policies and can optionally use Ollama to rewrite the result into a cleaner answer.
+6. Chat interactions and related banking actions are stored in the database.
 
-## Important Note
+## API Endpoints
 
-The current policy Q&A flow is not a vector RAG pipeline.
+### System
 
-Right now:
+- `GET /health` - health check endpoint
 
-- policies are stored in PostgreSQL
-- the backend finds matching policies using keyword and token scoring
-- Ollama is only used to rewrite the retrieved policy text into a cleaner answer
-- if Ollama is unavailable, the matched policy text is returned directly
+### Authentication
 
-## Project Structure
+- `POST /auth/register` - create a new user account
+- `POST /auth/login` - authenticate a user and return a bearer token
 
-```text
-bankchatbot/
-|-- backend/
-|   |-- main.py
-|   |-- database.py
-|   |-- models.py
-|   |-- schemas.py
-|   |-- auth.py
-|   |-- dependencies.py
-|   |-- routers/
-|   |   |-- chat.py
-|   |   |-- users.py
-|   |   |-- transactions.py
-|   |   `-- tickets.py
-|   `-- services/
-|       |-- banking_service.py
-|       |-- chatbot_service.py
-|       |-- intent_classifier.py
-|       `-- rag_service.py
-|-- frontend/
-`-- ml/
-    |-- bank_intent_dataset.csv
-    |-- bank_intent_model.pkl
-    `-- train_model.py
-```
+### Users
 
-## Environment Variables
+- `GET /users/me` - return the currently signed-in user's profile
+- `GET /users/{user_id}` - return a specific user profile for the authenticated user
 
-Store your local database password in `backend/local_secrets.py`:
+### Chat
 
-```python
-DATABASE_PASSWORD = "your-password"
-```
+- `POST /chat` - send a banking message and receive the chatbot response
 
-That file is gitignored. A template is included at `backend/local_secrets.py.example`.
+### Policies
 
-If you want to override the full backend config, create `backend/.env` and add:
-
-```env
-DATABASE_URL=postgresql+psycopg2://postgres:your-password@localhost:5432/bankchatbot
-SECRET_KEY=change-me
-ACCESS_TOKEN_EXPIRE_MINUTES=60
-OLLAMA_MODEL=llama3
-```
-
-If you need a frontend override, create `frontend/.env` and add:
-
-```env
-REACT_APP_API_URL=http://localhost:8000
-```
-
-## Run PostgreSQL
-
-Option 1: install PostgreSQL locally and create a database named `bankchatbot`.
-
-Option 2: run Docker:
-
-```powershell
-docker run --name bankchatbot-postgres -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=bankchatbot -p 5432:5432 -d postgres:16
-```
-
-## Run The Backend
-
-```powershell
-cd bankchatbot\backend
-python -m venv venv
-venv\Scripts\activate
-pip install -r requirements.txt
-python -c "import nltk; [nltk.download(p, quiet=True) for p in ['stopwords','wordnet','punkt','punkt_tab']]"
-uvicorn main:app --reload --host 0.0.0.0 --port 8000
-```
-
-Backend docs:
-
-- `http://localhost:8000/docs`
-
-## Train The Intent Model
-
-```powershell
-cd bankchatbot
-python ml\train_model.py
-```
-
-The backend loads `ml/bank_intent_model.pkl` on startup and retrains if needed.
-
-## Run The Frontend
-
-```powershell
-cd bankchatbot\frontend
-npm install
-npm start
-```
-
-The frontend uses `http://localhost:8000` by default.
-
-If needed, set:
-
-- `REACT_APP_API_URL`
-
-## Main API Endpoints
-
-- `POST /auth/register`
-- `POST /auth/login`
-- `GET /users/me`
-- `POST /chat`
-- `GET /policies`
-- `POST /policies`
-- `PUT /policies/{sn}`
-- `DELETE /policies/{sn}`
-
-## Example Payloads
-
-Register:
-
-```json
-{
-  "user_name": "john_doe",
-  "first_name": "John",
-  "last_name": "Doe",
-  "phone": "9800000000",
-  "email": "john@example.com",
-  "password": "secret123"
-}
-```
-
-Login:
-
-```json
-{
-  "user_name": "john_doe",
-  "password": "secret123"
-}
-```
-
-Chat:
-
-```json
-{
-  "message": "Send 200 rupees to Ram"
-}
-```
-
-Create policy:
-
-```json
-{
-  "policy_type": "atm_policy",
-  "policy_topic": "withdrawal_limit",
-  "policy_description": "The daily ATM withdrawal limit is NPR 50,000 per day."
-}
-```
+- `POST /policies` - create a new bank policy
+- `GET /policies` - list stored bank policies
+- `GET /policies/{sn}` - get one policy by ID
+- `PUT /policies/{sn}` - update a policy
+- `DELETE /policies/{sn}` - delete a policy
 
 ## Notes
 
-- Database tables are created automatically on startup
-- Every chat interaction is stored in `Chatbot_logs`
-- No demo account is preloaded by default
-- Policy Q&A only works for policies stored in the database
+- `POST /auth/register`, `POST /auth/login`, and `GET /health` are public endpoints.
+- The remaining endpoints require authentication with a bearer token.
+- The chat flow includes confirmation before sending money or creating some support tickets.
