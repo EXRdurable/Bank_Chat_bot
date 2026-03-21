@@ -1,13 +1,33 @@
 import { ToastContainer } from 'react-toastify';
+import { useEffect, useState } from 'react';
 import 'react-toastify/dist/ReactToastify.css';
 import { AuthProvider, useAuth } from './AuthContext';
 import Login from './components/Login';
 import ChatWindow from './components/ChatWindow';
+import Settings from './components/Settings';
+import AdminDashboard from './components/Admin_dashboard';
 
 function AppContent() {
-  // Switch between auth and chat views using the shared auth context.
   const { user } = useAuth();
-  return user ? <ChatWindow /> : <Login />;
+  const [page, setPage] = useState('chat');
+
+  useEffect(() => {
+    if (!user) {
+      setPage('chat');
+    }
+  }, [user]);
+
+  if (!user) {
+    return <Login />;
+  }
+
+  if (user.role === 'admin') {
+    return <AdminDashboard />;
+  }
+
+  return page === 'settings'
+    ? <Settings onBack={() => setPage('chat')} />
+    : <ChatWindow onOpenSettings={() => setPage('settings')} />;
 }
 
 export default function App() {

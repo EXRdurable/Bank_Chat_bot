@@ -1,9 +1,18 @@
-import { createContext, useContext, useState } from 'react';
+import { createContext, useCallback, useContext, useState } from 'react';
 import { setAuthToken } from './api';
 
 const AuthContext = createContext(null);
 
 export function AuthProvider({ children }) {
+  const normalizeUser = (userData) => ({
+    ...userData,
+    username: userData.username ?? userData.user_name ?? '',
+    user_name: userData.user_name ?? userData.username ?? '',
+    balance: userData.balance ?? userData.account_balance ?? 0,
+    account_balance: userData.account_balance ?? userData.balance ?? 0,
+    has_pin: Boolean(userData.has_pin),
+  });
+
   // Restore the most recent signed-in session after a refresh.
   const [user, setUser] = useState(() => {
     try {
@@ -15,15 +24,9 @@ export function AuthProvider({ children }) {
   });
   const [token, setToken] = useState(() => sessionStorage.getItem('chatbot_token'));
 
-  const login = (userData, accessToken) => {
+  const login = useCallback((userData, accessToken) => {
     // Normalize backend field names so the UI can read a consistent user shape.
-    const normalized = {
-      ...userData,
-      username: userData.username ?? userData.user_name ?? '',
-      user_name: userData.user_name ?? userData.username ?? '',
-      balance: userData.balance ?? userData.account_balance ?? 0,
-      account_balance: userData.account_balance ?? userData.balance ?? 0,
-    };
+    const normalized = normalizeUser(userData);
     sessionStorage.setItem('chatbot_user', JSON.stringify(normalized));
     if (accessToken) {
       sessionStorage.setItem('chatbot_token', accessToken);
@@ -31,26 +34,36 @@ export function AuthProvider({ children }) {
       setToken(accessToken);
     }
     setUser(normalized);
-  };
+  }, []);
 
-  const logout = () => {
+  const logout = useCallback(() => {
     // Clear both local state and the default auth header used by axios.
     sessionStorage.removeItem('chatbot_user');
     sessionStorage.removeItem('chatbot_token');
     setAuthToken(null);
     setToken(null);
     setUser(null);
-  };
+  }, []);
 
-  const updateBalance = (newBalance) => {
+  const updateBalance = useCallback((newBalance) => {
     // Keep the sidebar balance in sync after balance checks or transfers.
-    const updated = { ...user, balance: newBalance, account_balance: newBalance };
-    sessionStorage.setItem('chatbot_user', JSON.stringify(updated));
-    setUser(updated);
-  };
+    setUser((currentUser) => {
+      const updated = normalizeUser({ ...(currentUser || {}), balance: newBalance, account_balance: newBalance });
+      sessionStorage.setItem('chatbot_user', JSON.stringify(updated));
+      return updated;
+    });
+  }, []);
+
+  const updateUser = useCallback((userData) => {
+    setUser((currentUser) => {
+      const updated = normalizeUser({ ...(currentUser || {}), ...userData });
+      sessionStorage.setItem('chatbot_user', JSON.stringify(updated));
+      return updated;
+    });
+  }, []);
 
   return (
-    <AuthContext.Provider value={{ user, token, login, logout, updateBalance }}>
+    <AuthContext.Provider value={{ user, token, login, logout, updateBalance, updateUser }}>
       {children}
     </AuthContext.Provider>
   );

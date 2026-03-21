@@ -1,0 +1,166 @@
+import uuid
+from datetime import datetime
+import re
+
+from fastapi import HTTPException, status
+
+from app.db import execute
+from app.services.balance_service import BalanceService
+from app.services.help_service import HelpService
+from app.services.history_service import HistoryService
+from app.services.intent_model_service import IntentModelService
+from app.services.policy_rag_service import PolicyRAGService
+from app.services.presidio_service import PresidioService
+from app.services.redis_service import RedisService
+from app.services.ticket_service import TicketService
+from app.services.transaction_service import TransactionService
+
+
+class ChatOrchestrator:
+    def __init__(self) -> None:
+        self.balance_service = BalanceService()
+        self.history_service = HistoryService()
+        self.intent_model_service = IntentModelService()
+        self.policy_rag_service = PolicyRAGService()
+        self.help_service = HelpService()
+        self.ticket_service = TicketService()
+        self.presidio_service = PresidioService()
+        self.redis_service = RedisService()
+        self.transaction_service = TransactionService()
+
+    def classify_intent(self, message: str) -> str:
+        prediction = self.intent_model_service.predict(message)
+        return prediction['intent']
+
+    def _match_greeting(self, message: str) -> bool:
+        return bool(re.fullmatch(r'\s*(hi|hello|hey|hii+|hola|good morning|good afternoon|good evening)\s*[!.]?\s*', message, re.IGNORECASE))
+
+    def _handle_pending_state(self, user: dict, message: str, pending_state: dict) -> dict | None:
+        text = message.strip().lower()
+        if pending_state['kind'] == 'transaction_pin_confirmation':
+            if text in {'cancel', 'stop', 'no', 'n'}:
+                self.redis_service.clear_pending_state(user['id'])
+                return {
+                    'response': 'Transfer cancelled. No money was sent.',
+                    'intent': 'send_money_cancelled',
+                    'data': None,
+                }
+            return self.transaction_service.confirm_transfer(user, pending_state, message.strip())
+        if pending_state['kind'] == 'help_followup':
+            if any(token in text for token in ['yes', 'ticket', 'create', 'open']):
+                ticket = self.ticket_service.create_ticket(
+                    user_id=user['id'],
+                    ticket_type='support',
+                    description=pending_state['data']['original_message'],
+                )
+                self.redis_service.clear_pending_state(user['id'])
+                return {
+                    'response': f'Support ticket #{ticket["ticket_id"]} created successfully.',
+                    'intent': 'support_ticket',
+                    'data': {'ticket_id': ticket['ticket_id']},
+                }
+            if text in {'no', 'n', 'cancel'}:
+                self.redis_service.clear_pending_state(user['id'])
+                return {
+                    'response': 'Okay, no support ticket was created.',
+                    'intent': 'help_followup_cancelled',
+                    'data': None,
+                }
+        return None
+
+    def _format_history(self, items: list[dict]) -> str:
+        if not items:
+            return 'No recent transactions found.'
+
+        def format_timestamp(value: str) -> str:
+            try:
+                return datetime.fromisoformat(str(value)).strftime('%b %d, %Y %I:%M %p')
+            except ValueError:
+                return str(value)
+
+        lines = [
+            (
+                f'{index}. '
+                f'{str(item["transaction_type"]).replace("_", " ").title()} - '
+                f'{item.get("direction", "sent")} - '
+                f'NRS {float(item["amount"]):.2f} at {format_timestamp(item["created_at"])} - '
+                f'{item["status"]}'
+            )
+            for index, item in enumerate(items, start=1)
+        ]
+        return 'Recent transactions:\n' + '\n'.join(lines)
+
+    def save_log(self, user_id: int, user_input: str, bot_response: str) -> str:
+        logs_id = f'LOG-{uuid.uuid4().hex[:12].upper()}'
+        execute(
+            '''
+            INSERT INTO chatbot_logs (logs_id, user_id, user_input, bot_response, created_at)
+            VALUES (?, ?, ?, ?, NOW())
+            ''',
+            (logs_id, user_id, self.presidio_service.redact(user_input), bot_response),
+        )
+        return logs_id
+
+    def handle_message(self, user: dict, message: str) -> dict:
+        pending_state = self.redis_service.get_pending_state(user['id'])
+        if pending_state:
+            result = self._handle_pending_state(user, message, pending_state)
+            if result:
+                self.save_log(user['id'], message, result['response'])
+                return result
+
+        if self._match_greeting(message):
+            result = {
+                'response': (
+                    f'Hello {user["first_name"] or user["username"]}! '
+                    'I can help with balance checks, transfers, transaction history, policies, and support tickets.'
+                ),
+                'intent': 'greeting',
+                'data': None,
+            }
+            self.save_log(user['id'], message, result['response'])
+            return result
+
+        intent = self.classify_intent(message)
+        if intent == 'transaction_send':
+            result = self.transaction_service.initiate_transfer(user, message)
+        elif intent == 'balance_check':
+            balance = self.balance_service.get_balance(user['id'])
+            result = {
+                'response': f'Your current account balance is NRS {balance:.2f}.',
+                'intent': 'check_balance',
+                'data': {'balance': balance},
+            }
+        elif intent == 'transaction_history':
+            history = self.history_service.get_transactions(user['id'])
+            result = {
+                'response': self._format_history(history),
+                'intent': 'transaction_history',
+                'data': {'transactions': history},
+            }
+        elif intent == 'policy_queries':
+            result = self.policy_rag_service.answer_question(message)
+        elif intent == 'help_general':
+            result = self.help_service.answer_help_question(message)
+            if result['data'] and result['data'].get('offer_ticket'):
+                self.redis_service.set_pending_state(
+                    user['id'],
+                    'help_followup',
+                    {'original_message': message},
+                )
+        elif intent == 'ticket_generation':
+            ticket = self.ticket_service.create_ticket(user['id'], 'support', message)
+            result = {
+                'response': f'Support ticket #{ticket["ticket_id"]} created successfully.',
+                'intent': 'support_ticket',
+                'data': {'ticket_id': ticket['ticket_id']},
+            }
+        else:
+            result = {
+                'response': 'I could not map that request clearly. Try asking about balance, transfer, policy, history, or support.',
+                'intent': 'fallback',
+                'data': None,
+            }
+
+        self.save_log(user['id'], message, result['response'])
+        return result

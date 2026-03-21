@@ -1,0 +1,22 @@
+import os
+from pathlib import Path
+
+
+BASE_DIR = Path(__file__).resolve().parents[2]
+PROJECT_ROOT = BASE_DIR.parent
+ML_DIR = PROJECT_ROOT / 'ml'
+SECRET_KEY = os.getenv('BANKBOT_SECRET_KEY', 'bankbot-dev-secret-change-me')
+TOKEN_TTL_SECONDS = 60 * 60 * 24
+OLLAMA_URL = os.getenv('OLLAMA_URL', 'http://localhost:11434/api/generate')
+OLLAMA_MODEL = os.getenv('OLLAMA_MODEL', 'llama3.2')
+REDIS_URL = os.getenv('REDIS_URL', 'redis://localhost:6379/0')
+
+POSTGRES_CONFIG = {
+    'dbname': os.getenv('POSTGRES_DB', 'bankchatbot'),
+    'user': os.getenv('POSTGRES_USER', 'postgres'),
+    'password': os.getenv('POSTGRES_PASSWORD', '2044'),
+    'host': os.getenv('POSTGRES_HOST', 'localhost'),
+    'port': int(os.getenv('POSTGRES_PORT', '5432')),
+}
+
+INTENT_MODEL_PATH = ML_DIR / 'bank_intent_model.pkl'

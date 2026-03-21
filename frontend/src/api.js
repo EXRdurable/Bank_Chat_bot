@@ -1,38 +1,74 @@
 import axios from 'axios';
 
-const api = axios.create({
-  // Allow local overrides while keeping localhost simple for development.
-  baseURL: process.env.REACT_APP_API_URL || 'http://localhost:8000',
+const REMOTE_BASE_URL = process.env.REACT_APP_API_URL || 'http://localhost:8000';
+
+const remoteApi = axios.create({
+  baseURL: REMOTE_BASE_URL,
   timeout: 15000,
 });
 
-const savedToken = sessionStorage.getItem('chatbot_token');
-if (savedToken) {
-  api.defaults.headers.common.Authorization = `Bearer ${savedToken}`;
-}
+let authToken = sessionStorage.getItem('chatbot_token');
 
-export const setAuthToken = (token) => {
-  // Attach or remove the bearer token for all future API requests.
-  if (token) {
-    api.defaults.headers.common.Authorization = `Bearer ${token}`;
-  } else {
-    delete api.defaults.headers.common.Authorization;
-  }
-};
+if (authToken) {
+  remoteApi.defaults.headers.common.Authorization = `Bearer ${authToken}`;
+}
 
 export const authAPI = {
   login: (username, password) =>
-    api.post('/auth/login', { username, password }),
+    remoteApi.post('/auth/login', { username, password }),
   register: (data) =>
-    api.post('/auth/register', data),
-  me: () => api.get('/users/me'),
+    remoteApi.post('/auth/register', data),
+  me: () =>
+    remoteApi.get('/users/me'),
 };
 
 export const chatAPI = {
   sendMessage: (message) =>
-    api.post('/chat', { message }),
+    remoteApi.post('/chat', { message }),
   getUser: () =>
-    api.get('/users/me'),
+    remoteApi.get('/users/me'),
+  getSystemStatus: () =>
+    remoteApi.get('/system/status'),
 };
 
-export default api;
+export const settingsAPI = {
+  changePassword: (payload) =>
+    remoteApi.post('/users/change-password', payload),
+  changePin: (payload) =>
+    remoteApi.post('/users/change-pin', payload),
+};
+
+export const adminAPI = {
+  getUsers: () =>
+    remoteApi.get('/admin/users'),
+  deleteUser: (userId) =>
+    remoteApi.delete(`/admin/users/${userId}`),
+  getTickets: () =>
+    remoteApi.get('/admin/tickets'),
+  createTicket: (payload) =>
+    remoteApi.post('/admin/tickets', payload),
+  updateTicket: (ticketId, payload) =>
+    remoteApi.put(`/admin/tickets/${ticketId}`, payload),
+  deleteTicket: (ticketId) =>
+    remoteApi.delete(`/admin/tickets/${ticketId}`),
+  getPolicies: () =>
+    remoteApi.get('/admin/policies'),
+  createPolicy: (payload) =>
+    remoteApi.post('/admin/policies', payload),
+  updatePolicy: (sn, payload) =>
+    remoteApi.put(`/admin/policies/${sn}`, payload),
+  deletePolicy: (sn) =>
+    remoteApi.delete(`/admin/policies/${sn}`),
+};
+
+export const setAuthToken = (token) => {
+  authToken = token || null;
+
+  if (token) {
+    remoteApi.defaults.headers.common.Authorization = `Bearer ${token}`;
+  } else {
+    delete remoteApi.defaults.headers.common.Authorization;
+  }
+};
+
+export default remoteApi;

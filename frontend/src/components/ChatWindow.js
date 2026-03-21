@@ -35,7 +35,7 @@ const Message = memo(function Message({ msg }) {
   );
 });
 
-export default function ChatWindow() {
+export default function ChatWindow({ onOpenSettings }) {
   const { user, logout, updateBalance } = useAuth();
   const [messages, setMessages] = useState([
     {
@@ -49,6 +49,7 @@ export default function ChatWindow() {
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
   const [userInfo, setUserInfo] = useState(null);
+  const [systemStatus, setSystemStatus] = useState(null);
   const [pendingQuick, setPendingQuick] = useState(null);
   const messagesRef = useRef(null);
   const inputRef = useRef(null);
@@ -71,6 +72,12 @@ export default function ChatWindow() {
         ...r.data,
         balance: r.data.balance ?? r.data.account_balance ?? 0,
       }))
+      .catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    chatAPI.getSystemStatus()
+      .then(({ data }) => setSystemStatus(data))
       .catch(() => {});
   }, []);
 
@@ -139,11 +146,11 @@ export default function ChatWindow() {
           updateBalance(updated.balance);
         }).catch(() => {});
       }
-      if (data.intent === 'send_money_confirm' && data.data) {
-        const accountSuffix = data.data.recipient_account_number
-          ? ` (A/C: ${data.data.recipient_account_number})`
-          : '';
-        toast.info(`Reply "yes" to send NRS ${data.data.amount} to ${data.data.recipient}${accountSuffix}.`);
+      if (data.intent === 'send_money_confirm') {
+        toast.info(data.response);
+      }
+      if (data.intent === 'pin_setup_required') {
+        toast.info(data.response);
       }
       if (data.intent === 'support_ticket' && data.data?.ticket_id) {
         toast.success(`Support ticket #${data.data.ticket_id} created.`);
@@ -209,6 +216,16 @@ export default function ChatWindow() {
           ))}
         </div>
 
+        <div className={styles.sidebarFooter}>
+          <button
+            className={styles.footerActionBtn}
+            onClick={onOpenSettings}
+            type="button"
+          >
+            Settings
+          </button>
+        </div>
+
         <button className={styles.logoutBtn} onClick={logout}>
           Sign Out
         </button>
@@ -228,9 +245,27 @@ export default function ChatWindow() {
             </div>
           </div>
           <div>
-            <span className={styles.welcomeUser}>
-              User: {user.first_name || user.user_name || user.username}
-            </span>
+            <div className={styles.headerMeta}>
+              {systemStatus?.presidio && (
+                <span
+                  className={`${styles.statusChip} ${systemStatus.presidio.working ? styles.statusChipOk : styles.statusChipWarn}`}
+                  title={systemStatus.presidio.detail}
+                >
+                  Privacy: {systemStatus.presidio.mode === 'microsoft_presidio' ? 'Presidio' : 'Regex'}
+                </span>
+              )}
+              {systemStatus?.cache && (
+                <span
+                  className={`${styles.statusChip} ${systemStatus.cache.mode === 'redis' ? styles.statusChipOk : styles.statusChipWarn}`}
+                  title={systemStatus.cache.detail}
+                >
+                  Cache: {systemStatus.cache.mode === 'redis' ? 'Redis' : 'Memory'}
+                </span>
+              )}
+              <span className={styles.welcomeUser}>
+                User: {user.first_name || user.user_name || user.username}
+              </span>
+            </div>
           </div>
         </div>
 

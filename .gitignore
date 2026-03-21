@@ -1,29 +1,33 @@
-# Python
-backend/venv/
-backend/__pycache__/
-backend/**/*.pyc
-backend/.pytest_cache/
-
-# Node / React
-frontend/node_modules/
-frontend/build/
-
-# Environment files
+# Secrets
 .env
 .env.*
-!.env.example
-!backend/local_secrets.py.example
-backend/.env
-frontend/.env
-backend/local_secrets.py
 
-# OS / editor
-.DS_Store
-Thumbs.db
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+htmlcov/
+.venv/
+venv/
+env/
+
+# Node / frontend
+node_modules/
+build/
+dist/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# Editor / OS
 .vscode/
 .idea/
-
-# Local database dumps and logs
-*.dump
-*.sql
-*.log
+.DS_Store
+Thumbs.db
