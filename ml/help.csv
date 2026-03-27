@@ -1,4 +1,4 @@
-label,parent_label,example_query,standard_response
+label,parent_label,example_query,response
 transaction_help,help_services,I accidentally sent money to the wrong account,I'm really sorry this happened. For mistaken transfers, please share the transaction reference number, date, amount, and beneficiary details. I will immediately raise a reversal request and create a priority ticket. You will receive the ticket number and expected resolution timeline (usually 24-72 hours for same-bank transfers).
 transaction_help,help_services,My transfer is pending for 2 days,Transfers can sometimes take longer due to bank holidays, holidays, or verification. Please share the transaction reference or UPI ID. I will check the status live and either give you the exact update or escalate it with a ticket if needed.
 transaction_help,help_services,Payment failed, plz retry,Payment failures are common due to network issues or insufficient balance. Please confirm the amount and beneficiary. I can retry the transaction right away (if still valid) or raise a failed transaction ticket for investigation.

@@ -2,5 +2,10 @@ fastapi
 uvicorn
 pydantic
 psycopg2-binary
+python-dotenv
+redis
+presidio-analyzer
+presidio-anonymizer
+en-core-web-lg @ https://github.com/explosion/spacy-models/releases/download/en_core_web_lg-3.8.0/en_core_web_lg-3.8.0-py3-none-any.whl
 scikit-learn==1.8.0
 scipy==1.17.1

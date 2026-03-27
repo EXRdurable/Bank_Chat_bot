@@ -1,9 +1,20 @@
 import os
 from pathlib import Path
 
+try:
+    from dotenv import load_dotenv
+except ImportError:
+    load_dotenv = None
+
 
 BASE_DIR = Path(__file__).resolve().parents[2]
 PROJECT_ROOT = BASE_DIR.parent
+
+if load_dotenv is not None:
+    for env_path in (BASE_DIR / '.env', PROJECT_ROOT / '.env'):
+        if env_path.exists():
+            load_dotenv(env_path, override=False)
+
 ML_DIR = PROJECT_ROOT / 'ml'
 SECRET_KEY = os.getenv('BANKBOT_SECRET_KEY', 'bankbot-dev-secret-change-me')
 TOKEN_TTL_SECONDS = 60 * 60 * 24

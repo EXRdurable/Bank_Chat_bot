@@ -1,7 +1,6 @@
 from fastapi import FastAPI, Depends
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.db import bootstrap_db
 from app.dependencies import get_admin_user, get_current_user
 from app.schemas import (
     AdminUserUpdate,
@@ -40,11 +39,6 @@ admin_policy_service = AdminPolicyService()
 admin_ticket_service = AdminTicketService()
 presidio_service = PresidioService()
 redis_service = RedisService()
-
-
-@app.on_event('startup')
-def startup_event() -> None:
-    bootstrap_db()
 
 
 @app.get('/health')
