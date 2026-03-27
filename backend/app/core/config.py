@@ -21,6 +21,7 @@ TOKEN_TTL_SECONDS = 60 * 60 * 24
 OLLAMA_URL = os.getenv('OLLAMA_URL', 'http://localhost:11434/api/generate')
 OLLAMA_MODEL = os.getenv('OLLAMA_MODEL', 'llama3.2')
 REDIS_URL = os.getenv('REDIS_URL', 'redis://localhost:6379/0')
+TRANSFER_ENTITY_MODEL_NAME = os.getenv('TRANSFER_ENTITY_MODEL_NAME', 'primel/transactor-aiba')
 
 POSTGRES_CONFIG = {
     'dbname': os.getenv('POSTGRES_DB', 'bankchatbot'),

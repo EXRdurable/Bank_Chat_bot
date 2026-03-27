@@ -34,6 +34,56 @@ class ChatOrchestrator:
     def _match_greeting(self, message: str) -> bool:
         return bool(re.fullmatch(r'\s*(hi|hello|hey|hii+|hola|good morning|good afternoon|good evening)\s*[!.]?\s*', message, re.IGNORECASE))
 
+    def _pending_pin_message(self, pending_state: dict) -> dict:
+        data = pending_state.get('data') or {}
+        amount = float(data.get('amount') or 0)
+        recipient = data.get('recipient_username') or 'the selected recipient'
+        account_number = data.get('receiver_account_number')
+        account_suffix = f' (A/C: {account_number})' if account_number else ''
+        return {
+            'response': (
+                f'You have a pending transfer of NRS {amount:.2f} to {recipient}{account_suffix}. '
+                'Enter your 4-digit PIN to continue, or reply "cancel" to stop this transfer before starting something else.'
+            ),
+            'intent': 'send_money_confirm',
+            'data': {
+                'amount': amount,
+                'recipient': recipient,
+                'recipient_account_number': account_number,
+            },
+        }
+
+    def _pending_slot_message(self, pending_state: dict) -> dict:
+        data = pending_state.get('data') or {}
+        slots = data.get('slots') or {}
+        requested_slot = data.get('requested_slot') or 'details'
+        amount = slots.get('amount')
+        recipient = slots.get('recipient_name')
+        if requested_slot == 'recipient' and amount is not None:
+            response = (
+                f'You have a pending transfer for NRS {float(amount):.2f}. '
+                'Please reply with the recipient name or account number, or reply "cancel" to stop this transfer before starting something else.'
+            )
+        elif requested_slot == 'amount' and recipient:
+            response = (
+                f'You have a pending transfer to {recipient}. '
+                'Please reply with the amount to continue, or reply "cancel" to stop this transfer before starting something else.'
+            )
+        else:
+            response = (
+                'You have a pending transfer request. '
+                'Please continue that transfer or reply "cancel" to stop it before starting something else.'
+            )
+        return {
+            'response': response,
+            'intent': 'send_money_clarification',
+            'data': {
+                'requested_slot': requested_slot,
+                'candidate_recipients': data.get('candidate_recipients') or [],
+                'slots': slots,
+            },
+        }
+
     def _handle_pending_state(self, user: dict, message: str, pending_state: dict) -> dict | None:
         text = message.strip().lower()
         if pending_state['kind'] == 'transaction_pin_confirmation':
@@ -44,7 +94,14 @@ class ChatOrchestrator:
                     'intent': 'send_money_cancelled',
                     'data': None,
                 }
-            return self.transaction_service.confirm_transfer(user, pending_state, message.strip())
+            if re.fullmatch(r'\d{4}', message.strip()):
+                return self.transaction_service.confirm_transfer(user, pending_state, message.strip())
+            return self._pending_pin_message(pending_state)
+        if pending_state['kind'] == 'transaction_slot_filling':
+            prediction = self.classify_intent(message)
+            if text not in {'cancel', 'stop', 'no', 'n'} and prediction['intent'] not in {'transaction_send', 'fallback'}:
+                return self._pending_slot_message(pending_state)
+            return self.transaction_service.continue_transfer(user, pending_state, message)
         if pending_state['kind'] == 'help_followup':
             if any(token in text for token in ['yes', 'ticket', 'create', 'open']):
                 ticket = self.ticket_service.create_ticket(

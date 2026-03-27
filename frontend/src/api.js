@@ -24,7 +24,7 @@ export const authAPI = {
 
 export const chatAPI = {
   sendMessage: (message) =>
-    remoteApi.post('/chat', { message }),
+    remoteApi.post('/chat', { message }, { timeout: 120000 }),
   getUser: () =>
     remoteApi.get('/users/me'),
   getSystemStatus: () =>

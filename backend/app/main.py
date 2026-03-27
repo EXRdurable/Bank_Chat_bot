@@ -52,6 +52,7 @@ def system_status() -> dict:
         'status': 'ok',
         'presidio': presidio_service.get_status(),
         'cache': redis_service.get_status(),
+        'transfer_entities': chat_orchestrator.transaction_service.transfer_entity_service.get_status(),
     }
 
 
