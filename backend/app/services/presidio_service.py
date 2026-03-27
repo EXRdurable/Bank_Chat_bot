@@ -17,6 +17,7 @@ PIN_ONLY_PATTERN = re.compile(r'^\d{4}$')
 PIN_PATTERN = re.compile(r'\b\d{4}\b')
 EMAIL_PATTERN = re.compile(r'[\w.+-]+@[\w-]+\.[\w.-]+')
 NUMBER_PATTERN = re.compile(r'\b\d{10,16}\b')
+SUPPORTED_PRESIDIO_ENTITIES = {'PIN_CODE', 'EMAIL_ADDRESS', 'PHONE_NUMBER'}
 
 
 class PresidioService:
@@ -85,7 +86,11 @@ class PresidioService:
             return '[REDACTED_PIN]'
 
         if self._analyzer and self._anonymizer:
-            results = self._analyzer.analyze(text=text, language='en')
+            results = [
+                result
+                for result in self._analyzer.analyze(text=text, language='en')
+                if result.entity_type in SUPPORTED_PRESIDIO_ENTITIES
+            ]
             if results:
                 text = self._anonymizer.anonymize(
                     text=text,

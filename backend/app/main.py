@@ -19,6 +19,7 @@ from app.services.admin_ticket_service import AdminTicketService
 from app.services.admin_user_service import AdminUserService
 from app.services.auth_service import AuthService
 from app.services.chat_orchestrator import ChatOrchestrator
+from app.services.history_service import HistoryService
 from app.services.presidio_service import PresidioService
 from app.services.redis_service import RedisService
 
@@ -34,6 +35,7 @@ app.add_middleware(
 
 auth_service = AuthService()
 chat_orchestrator = ChatOrchestrator()
+history_service = HistoryService()
 admin_user_service = AdminUserService()
 admin_policy_service = AdminPolicyService()
 admin_ticket_service = AdminTicketService()
@@ -83,12 +85,23 @@ def change_pin(payload: ChangePinRequest, current_user: dict = Depends(get_curre
 
 @app.post('/chat')
 def chat(payload: ChatRequest, current_user: dict = Depends(get_current_user)) -> dict:
-    return chat_orchestrator.handle_message(current_user, payload.message)
+    return chat_orchestrator.handle_message(current_user, payload.message, payload.conversation_id)
 
 
 @app.post('/chat/message')
 def chat_message(payload: ChatRequest, current_user: dict = Depends(get_current_user)) -> dict:
-    return chat_orchestrator.handle_message(current_user, payload.message)
+    return chat_orchestrator.handle_message(current_user, payload.message, payload.conversation_id)
+
+
+@app.post('/chat/new')
+def reset_chat(current_user: dict = Depends(get_current_user)) -> dict:
+    chat_orchestrator.reset_chat_state(current_user['id'])
+    return {'status': 'ok'}
+
+
+@app.get('/chat/history')
+def chat_history(current_user: dict = Depends(get_current_user), limit: int = 50) -> list[dict]:
+    return history_service.get_chat_sessions(current_user['id'], limit)
 
 
 @app.get('/admin/users')

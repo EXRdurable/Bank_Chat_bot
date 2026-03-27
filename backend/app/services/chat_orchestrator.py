@@ -146,23 +146,45 @@ class ChatOrchestrator:
         ]
         return 'Recent transactions:\n' + '\n'.join(lines)
 
-    def save_log(self, user_id: int, user_input: str, bot_response: str) -> str:
+    def _redact_user_input_for_logs(self, user_input: str) -> str:
+        return self.presidio_service.redact(user_input)
+
+    def _redact_bot_response_for_logs(self, bot_response: str) -> str:
+        normalized = re.sub(
+            r'((?:current\s+account\s+)?balance\s+is\s+NRS\s+)([\d,]+(?:\.\d{2})?)',
+            r'\1[REDACTED_BALANCE]',
+            bot_response,
+            flags=re.IGNORECASE,
+        )
+        return self.presidio_service.redact(normalized)
+
+    def save_log(self, user_id: int, user_input: str, bot_response: str, conversation_id: str | None = None) -> str:
         logs_id = f'LOG-{uuid.uuid4().hex[:12].upper()}'
+        normalized_conversation_id = (conversation_id or '').strip() or None
         execute(
             '''
-            INSERT INTO chatbot_logs (logs_id, user_id, user_input, bot_response, created_at)
-            VALUES (?, ?, ?, ?, NOW())
+            INSERT INTO chatbot_logs (logs_id, user_id, conversation_id, user_input, bot_response, created_at)
+            VALUES (?, ?, ?, ?, ?, NOW())
             ''',
-            (logs_id, user_id, self.presidio_service.redact(user_input), bot_response),
+            (
+                logs_id,
+                user_id,
+                normalized_conversation_id,
+                self._redact_user_input_for_logs(user_input),
+                self._redact_bot_response_for_logs(bot_response),
+            ),
         )
         return logs_id
 
-    def handle_message(self, user: dict, message: str) -> dict:
+    def reset_chat_state(self, user_id: int) -> None:
+        self.redis_service.clear_pending_state(user_id)
+
+    def handle_message(self, user: dict, message: str, conversation_id: str | None = None) -> dict:
         pending_state = self.redis_service.get_pending_state(user['id'])
         if pending_state:
             result = self._handle_pending_state(user, message, pending_state)
             if result:
-                self.save_log(user['id'], message, result['response'])
+                self.save_log(user['id'], message, result['response'], conversation_id)
                 return result
 
         if self._match_greeting(message):
@@ -174,7 +196,7 @@ class ChatOrchestrator:
                 'intent': 'greeting',
                 'data': None,
             }
-            self.save_log(user['id'], message, result['response'])
+            self.save_log(user['id'], message, result['response'], conversation_id)
             return result
 
         prediction = self.classify_intent(message)
@@ -219,5 +241,5 @@ class ChatOrchestrator:
                 'data': None,
             }
 
-        self.save_log(user['id'], message, result['response'])
+        self.save_log(user['id'], message, result['response'], conversation_id)
         return result

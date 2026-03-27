@@ -23,12 +23,16 @@ export const authAPI = {
 };
 
 export const chatAPI = {
-  sendMessage: (message) =>
-    remoteApi.post('/chat', { message }, { timeout: 120000 }),
+  sendMessage: (message, conversationId = null) =>
+    remoteApi.post('/chat', { message, conversation_id: conversationId }, { timeout: 120000 }),
   getUser: () =>
     remoteApi.get('/users/me'),
   getSystemStatus: () =>
     remoteApi.get('/system/status'),
+  getChatHistory: (limit = 50) =>
+    remoteApi.get('/chat/history', { params: { limit } }),
+  resetChatSession: () =>
+    remoteApi.post('/chat/new'),
 };
 
 export const settingsAPI = {
