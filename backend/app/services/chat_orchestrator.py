@@ -28,9 +28,8 @@ class ChatOrchestrator:
         self.redis_service = RedisService()
         self.transaction_service = TransactionService()
 
-    def classify_intent(self, message: str) -> str:
-        prediction = self.intent_model_service.predict(message)
-        return prediction['intent']
+    def classify_intent(self, message: str) -> dict:
+        return self.intent_model_service.predict(message)
 
     def _match_greeting(self, message: str) -> bool:
         return bool(re.fullmatch(r'\s*(hi|hello|hey|hii+|hola|good morning|good afternoon|good evening)\s*[!.]?\s*', message, re.IGNORECASE))
@@ -121,7 +120,8 @@ class ChatOrchestrator:
             self.save_log(user['id'], message, result['response'])
             return result
 
-        intent = self.classify_intent(message)
+        prediction = self.classify_intent(message)
+        intent = prediction['intent']
         if intent == 'transaction_send':
             result = self.transaction_service.initiate_transfer(user, message)
         elif intent == 'balance_check':
@@ -141,7 +141,7 @@ class ChatOrchestrator:
         elif intent == 'policy_queries':
             result = self.policy_rag_service.answer_question(message)
         elif intent == 'help_general':
-            result = self.help_service.answer_help_question(message)
+            result = self.help_service.answer_help_question(message, prediction.get('fine_label'))
             if result['data'] and result['data'].get('offer_ticket'):
                 self.redis_service.set_pending_state(
                     user['id'],

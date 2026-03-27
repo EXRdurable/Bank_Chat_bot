@@ -41,16 +41,24 @@ class HelpService:
         except (urllib.error.URLError, TimeoutError, json.JSONDecodeError):
             return None
 
-    def answer_help_question(self, question: str) -> dict:
+    def answer_help_question(self, question: str, fine_label: str | None = None) -> dict:
         if not self.help_items:
             return {
                 'response': 'Help knowledge base is not loaded. Please contact support.',
                 'intent': 'help_general',
                 'data': {'offer_ticket': True},
             }
-        item = max(self.help_items, key=lambda row: self._score(question, row))
+        candidates = [row for row in self.help_items if row.get('label') == fine_label] if fine_label else []
+        if not candidates:
+            candidates = self.help_items
+
+        item = max(candidates, key=lambda row: self._score(question, row))
         llm_answer = self._ollama_answer(question, item)
-        response = llm_answer.strip() if llm_answer else item.get('response', 'Support information is unavailable.')
+        response = (
+            llm_answer.strip()
+            if llm_answer
+            else item.get('standard_response') or item.get('response') or 'Support information is unavailable.'
+        )
         return {
             'response': f'{response}\n\nWould you like me to create a support ticket for this issue?',
             'intent': 'help_general',
