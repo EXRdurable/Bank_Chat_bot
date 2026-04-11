@@ -242,7 +242,7 @@ function buildMessagesFromSession(session, user) {
   }));
 }
 
-export default function ChatWindow({ onOpenSettings }) {
+export default function ChatWindow() {
   const { user, logout, updateBalance } = useAuth();
   const initialConversationIdRef = useRef(createConversationId());
   const [messages, setMessages] = useState([buildGreetingMessage(user, initialConversationIdRef.current)]);
@@ -691,29 +691,6 @@ export default function ChatWindow({ onOpenSettings }) {
           </p>
         </div>
 
-        <div className={styles.navSection}>
-          <button
-            className={`${styles.navBtn} ${sidebarView === 'chat' ? styles.navBtnActive : ''}`}
-            onClick={() => setSidebarView('chat')}
-            type="button"
-          >
-            Chat
-          </button>
-          <button
-            className={`${styles.navBtn} ${sidebarView === 'history' ? styles.navBtnActive : ''}`}
-            onClick={() => {
-              setSidebarView('history');
-              loadChatHistory({
-                preferredConversationId: activeConversationIdRef.current,
-                keepCurrentIfMissing: true,
-                syncMessages: false,
-              });
-            }}
-            type="button"
-          >
-            Chat History
-          </button>
-        </div>
 
         <button
           className={styles.newChatBtn}
@@ -724,65 +701,33 @@ export default function ChatWindow({ onOpenSettings }) {
           + New Chat
         </button>
 
-        {sidebarView === 'history' ? (
-          <div className={styles.historySection}>
-            <p className={styles.quickTitle}>Previous Chats</p>
-            <div className={styles.historyList}>
-              {historyLoading && <p className={styles.historyEmpty}>Loading chats by time...</p>}
-              {!historyLoading && historySessions.length === 0 && (
-                <p className={styles.historyEmpty}>No previous chats found.</p>
-              )}
-              {!historyLoading && historySessions.map((session) => (
-                <button
-                  key={session.conversation_id}
-                  type="button"
-                  className={`${styles.historyItem} ${activeConversationId === session.conversation_id && !isDraftConversation ? styles.historyItemActive : ''}`}
-                  onClick={() => openSession(session)}
-                >
-                  <span className={styles.historyTimestamp}>{formatHistoryTimestamp(session.started_at)}</span>
-                  <span className={styles.historyPreview}>{session.preview || 'Saved chat'}</span>
-                  <span className={styles.historyMeta}>
-                    {session.message_count} messages - Last activity {formatHistoryTimestamp(session.last_message_at)}
-                  </span>
-                </button>
-              ))}
-            </div>
-          </div>
-        ) : (
-          <div className={styles.quickSection}>
-            <p className={styles.quickTitle}>Quick Actions</p>
-            {QUICK_ACTIONS.map((action) => (
+        <div className={styles.historySection}>
+          <p className={styles.quickTitle}>Chat History</p>
+          <div className={styles.historyList}>
+            {historyLoading && <p className={styles.historyEmpty}>Loading chats...</p>}
+            {!historyLoading && historySessions.length === 0 && (
+              <p className={styles.historyEmpty}>No previous chats found.</p>
+            )}
+            {!historyLoading && historySessions.map((session) => (
               <button
-                key={action.label}
-                className={styles.quickBtn}
-                onClick={() => {
-                  if (loading) return;
-                  setPendingQuick(action.label);
-                  sendMessage(action.text);
-                }}
-                disabled={pendingQuick === action.label}
+                key={session.conversation_id}
                 type="button"
+                className={`${styles.historyItem} ${activeConversationId === session.conversation_id && !isDraftConversation ? styles.historyItemActive : ''}`}
+                onClick={() => openSession(session)}
               >
-                {action.label}
+                <span className={styles.historyTimestamp}>{formatHistoryTimestamp(session.started_at)}</span>
+                <span className={styles.historyPreview}>{session.preview || 'Saved chat'}</span>
+                <span className={styles.historyMeta}>
+                  {session.message_count} messages - Last activity {formatHistoryTimestamp(session.last_message_at)}
+                </span>
               </button>
             ))}
           </div>
-        )}
+        </div>
 
         <div className={styles.sidebarFooter}>
           <p className={styles.sidebarNote}>Auto-starts a fresh chat after 15 minutes of inactivity.</p>
-          <button
-            className={styles.footerActionBtn}
-            onClick={onOpenSettings}
-            type="button"
-          >
-            Settings
-          </button>
         </div>
-
-        <button className={styles.logoutBtn} onClick={logout} type="button">
-          Sign Out
-        </button>
       </aside>
 
       <main className={styles.chat}>

@@ -284,25 +284,25 @@ export default function AdminDashboard() {
         <article className={styles.statCard}>
           <p className={styles.statLabel}>Application Mode</p>
           <p className={styles.statValue}>Remote API</p>
-          <p className={styles.statMeta}>Current frontend data source</p>
+          <p className={styles.statMeta}>Connected to live backend</p>
         </article>
 
         <article className={styles.statCard}>
-          <p className={styles.statLabel}>Users</p>
+          <p className={styles.statLabel}>Total Users</p>
           <p className={styles.statValue}>{loading ? '...' : dashboardStats.totalUsers}</p>
-          <p className={styles.statMeta}>Admin can remove users only</p>
+          <p className={styles.statMeta}>{loading ? '' : `${dashboardStats.configuredPins} with PIN configured`}</p>
         </article>
 
         <article className={styles.statCard}>
           <p className={styles.statLabel}>Open Tickets</p>
           <p className={styles.statValue}>{loading ? '...' : dashboardStats.openTickets}</p>
-          <p className={styles.statMeta}>Open or in-progress issues</p>
+          <p className={styles.statMeta}>Awaiting resolution</p>
         </article>
 
         <article className={styles.statCard}>
           <p className={styles.statLabel}>Policies</p>
           <p className={styles.statValue}>{loading ? '...' : dashboardStats.totalPolicies}</p>
-          <p className={styles.statMeta}>Editable policy records</p>
+          <p className={styles.statMeta}>Active policy records</p>
         </article>
       </section>
 
@@ -312,7 +312,7 @@ export default function AdminDashboard() {
             <div>
               <h2 className={styles.panelTitle}>Admin Sections</h2>
               <p className={styles.sectionText}>
-                Each table now opens as its own admin page instead of one long combined dashboard.
+                Navigate to dedicated management pages for each data type.
               </p>
             </div>
           </div>
@@ -320,17 +320,17 @@ export default function AdminDashboard() {
             <button className={styles.pageCard} type="button" onClick={() => setActivePage('users')}>
               <span className={styles.pageCardLabel}>Users</span>
               <strong>{loading ? '...' : dashboardStats.totalUsers}</strong>
-              <p>Open the user records page.</p>
+              <p>View and manage user accounts.</p>
             </button>
             <button className={styles.pageCard} type="button" onClick={() => setActivePage('tickets')}>
               <span className={styles.pageCardLabel}>Tickets</span>
               <strong>{loading ? '...' : dashboardStats.openTickets}</strong>
-              <p>Manage support tickets in a separate page.</p>
+              <p>Create, update, and resolve tickets.</p>
             </button>
             <button className={styles.pageCard} type="button" onClick={() => setActivePage('policies')}>
               <span className={styles.pageCardLabel}>Policies</span>
               <strong>{loading ? '...' : dashboardStats.totalPolicies}</strong>
-              <p>Edit and create bank policies on their own page.</p>
+              <p>Manage bank policy records.</p>
             </button>
           </div>
         </article>
@@ -338,9 +338,9 @@ export default function AdminDashboard() {
         <article className={styles.panel}>
           <div className={styles.sectionHeader}>
             <div>
-              <h2 className={styles.panelTitle}>Admin Snapshot</h2>
+              <h2 className={styles.panelTitle}>System Snapshot</h2>
               <p className={styles.sectionText}>
-                Quick summary of the current data loaded into the dashboard.
+                Live summary from the current session.
               </p>
             </div>
           </div>
@@ -354,8 +354,8 @@ export default function AdminDashboard() {
               <strong>{loading ? '...' : dashboardStats.configuredPins}</strong>
             </div>
             <div className={styles.snapshotRow}>
-              <span>Admin View</span>
-              <strong>Live API mode</strong>
+              <span>Connection</span>
+              <strong>Live API</strong>
             </div>
           </div>
         </article>
