@@ -180,6 +180,14 @@ class ChatOrchestrator:
         )
         return self.presidio_service.redact(normalized)
 
+    def _persist_result(self, user_id: int, message: str, result: dict, conversation_id: str | None = None) -> dict:
+        logs_id = self.save_log(user_id, message, result['response'], conversation_id)
+        if result.get('intent') == 'support_ticket':
+            ticket_id = (result.get('data') or {}).get('ticket_id')
+            if ticket_id:
+                self.ticket_service.attach_log_context(ticket_id, logs_id, conversation_id)
+        return result
+
     def save_log(self, user_id: int, user_input: str, bot_response: str, conversation_id: str | None = None) -> str:
         logs_id = f'LOG-{uuid.uuid4().hex[:12].upper()}'
         normalized_conversation_id = (conversation_id or '').strip() or None
@@ -206,8 +214,7 @@ class ChatOrchestrator:
         if pending_state:
             result = self._handle_pending_state(user, message, pending_state, conversation_id)
             if result:
-                self.save_log(user['id'], message, result['response'], conversation_id)
-                return result
+                return self._persist_result(user['id'], message, result, conversation_id)
 
         if self._match_greeting(message):
             result = {
@@ -218,8 +225,7 @@ class ChatOrchestrator:
                 'intent': 'greeting',
                 'data': None,
             }
-            self.save_log(user['id'], message, result['response'], conversation_id)
-            return result
+            return self._persist_result(user['id'], message, result, conversation_id)
 
         prediction = self.classify_intent(message)
         intent = prediction['intent']
@@ -272,5 +278,4 @@ class ChatOrchestrator:
                 'data': None,
             }
 
-        self.save_log(user['id'], message, result['response'], conversation_id)
-        return result
+        return self._persist_result(user['id'], message, result, conversation_id)

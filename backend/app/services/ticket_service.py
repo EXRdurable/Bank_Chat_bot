@@ -64,3 +64,24 @@ class TicketService:
     def list_tickets(self) -> list[dict]:
         ensure_support_ticket_schema()
         return fetch_all('SELECT * FROM support_tickets ORDER BY updated_at DESC')
+
+    def attach_log_context(
+        self,
+        ticket_id: int,
+        logs_id: str,
+        conversation_id: str | None = None,
+    ) -> dict | None:
+        ensure_support_ticket_schema()
+        execute(
+            '''
+            UPDATE support_tickets
+            SET logs_id = ?, conversation_id = COALESCE(?, conversation_id)
+            WHERE ticket_id = ?
+            ''',
+            (
+                normalize_optional_text(logs_id),
+                normalize_optional_text(conversation_id),
+                ticket_id,
+            ),
+        )
+        return fetch_one('SELECT * FROM support_tickets WHERE ticket_id = ?', (ticket_id,))
