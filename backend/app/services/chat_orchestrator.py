@@ -34,6 +34,20 @@ class ChatOrchestrator:
     def _match_greeting(self, message: str) -> bool:
         return bool(re.fullmatch(r'\s*(hi|hello|hey|hii+|hola|good morning|good afternoon|good evening)\s*[!.]?\s*', message, re.IGNORECASE))
 
+    def _derive_ticket_type(self, *labels: str | None) -> str:
+        for label in labels:
+            normalized = (label or '').strip().lower()
+            if not normalized or normalized in {'ticket_generation', 'fallback'}:
+                continue
+            if normalized.startswith('help_'):
+                normalized = normalized.removeprefix('help_')
+            elif normalized.endswith('_help'):
+                normalized = normalized.removesuffix('_help')
+            normalized = re.sub(r'[^a-z0-9_]+', '_', normalized).strip('_')
+            if normalized and normalized not in {'general', 'services'}:
+                return normalized
+        return 'support'
+
     def _pending_pin_message(self, pending_state: dict) -> dict:
         data = pending_state.get('data') or {}
         amount = float(data.get('amount') or 0)
@@ -84,7 +98,13 @@ class ChatOrchestrator:
             },
         }
 
-    def _handle_pending_state(self, user: dict, message: str, pending_state: dict) -> dict | None:
+    def _handle_pending_state(
+        self,
+        user: dict,
+        message: str,
+        pending_state: dict,
+        conversation_id: str | None = None,
+    ) -> dict | None:
         text = message.strip().lower()
         if pending_state['kind'] == 'transaction_pin_confirmation':
             if text in {'cancel', 'stop', 'no', 'n'}:
@@ -104,10 +124,12 @@ class ChatOrchestrator:
             return self.transaction_service.continue_transfer(user, pending_state, message)
         if pending_state['kind'] == 'help_followup':
             if any(token in text for token in ['yes', 'ticket', 'create', 'open']):
+                pending_data = pending_state.get('data') or {}
                 ticket = self.ticket_service.create_ticket(
                     user_id=user['id'],
-                    ticket_type='support',
-                    description=pending_state['data']['original_message'],
+                    ticket_type=pending_data.get('ticket_type') or 'support',
+                    description=pending_data.get('original_message') or message,
+                    conversation_id=conversation_id,
                 )
                 self.redis_service.clear_pending_state(user['id'])
                 return {
@@ -182,7 +204,7 @@ class ChatOrchestrator:
     def handle_message(self, user: dict, message: str, conversation_id: str | None = None) -> dict:
         pending_state = self.redis_service.get_pending_state(user['id'])
         if pending_state:
-            result = self._handle_pending_state(user, message, pending_state)
+            result = self._handle_pending_state(user, message, pending_state, conversation_id)
             if result:
                 self.save_log(user['id'], message, result['response'], conversation_id)
                 return result
@@ -222,13 +244,22 @@ class ChatOrchestrator:
         elif intent == 'help_general':
             result = self.help_service.answer_help_question(message, prediction.get('fine_label'))
             if result['data'] and result['data'].get('offer_ticket'):
+                help_item = result['data'].get('help_item') or {}
                 self.redis_service.set_pending_state(
                     user['id'],
                     'help_followup',
-                    {'original_message': message},
+                    {
+                        'original_message': message,
+                        'ticket_type': self._derive_ticket_type(help_item.get('label'), prediction.get('fine_label')),
+                    },
                 )
         elif intent == 'ticket_generation':
-            ticket = self.ticket_service.create_ticket(user['id'], 'support', message)
+            ticket = self.ticket_service.create_ticket(
+                user['id'],
+                'support',
+                message,
+                conversation_id=conversation_id,
+            )
             result = {
                 'response': f'Support ticket #{ticket["ticket_id"]} created successfully.',
                 'intent': 'support_ticket',

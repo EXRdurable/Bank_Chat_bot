@@ -65,6 +65,7 @@ class TicketBase(BaseModel):
     status: Literal['open', 'in_progress', 'resolved']
     description: str
     logs_id: str | None = None
+    conversation_id: str | None = None
     resolved_at: str | None = None
 
 
