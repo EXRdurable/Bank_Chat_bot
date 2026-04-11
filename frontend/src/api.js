@@ -1,17 +1,33 @@
 import axios from 'axios';
 
-const REMOTE_BASE_URL = process.env.REACT_APP_API_URL || 'http://localhost:8000';
+const DEFAULT_API_URL = 'http://localhost:8000';
+const REMOTE_BASE_URL = process.env.REACT_APP_API_URL || DEFAULT_API_URL;
 
 const remoteApi = axios.create({
   baseURL: REMOTE_BASE_URL,
   timeout: 15000,
 });
 
-let authToken = sessionStorage.getItem('chatbot_token');
+function readSessionToken() {
+  if (typeof window === 'undefined') {
+    return '';
+  }
+
+  return window.sessionStorage.getItem('chatbot_token') || '';
+}
+
+function resolveBaseUrl() {
+  const fallbackOrigin = typeof window !== 'undefined' ? window.location.origin : DEFAULT_API_URL;
+  return new URL(REMOTE_BASE_URL, fallbackOrigin);
+}
+
+let authToken = readSessionToken();
 
 if (authToken) {
   remoteApi.defaults.headers.common.Authorization = `Bearer ${authToken}`;
 }
+
+export const getAuthToken = () => authToken || readSessionToken();
 
 export const authAPI = {
   login: (username, password) =>
@@ -23,8 +39,8 @@ export const authAPI = {
 };
 
 export const chatAPI = {
-  sendMessage: (message, conversationId = null) =>
-    remoteApi.post('/chat', { message, conversation_id: conversationId }, { timeout: 120000 }),
+  sendMessage: (message, conversationId = null, requestId = null) =>
+    remoteApi.post('/chat', { message, conversation_id: conversationId, request_id: requestId }, { timeout: 120000 }),
   getUser: () =>
     remoteApi.get('/users/me'),
   getSystemStatus: () =>
@@ -33,6 +49,14 @@ export const chatAPI = {
     remoteApi.get('/chat/history', { params: { limit } }),
   resetChatSession: () =>
     remoteApi.post('/chat/new'),
+  getProgressStreamUrl: (requestId) => {
+    const url = new URL(`/chat/progress/${encodeURIComponent(requestId)}`, resolveBaseUrl());
+    const token = getAuthToken();
+    if (token) {
+      url.searchParams.set('access_token', token);
+    }
+    return url.toString();
+  },
 };
 
 export const settingsAPI = {

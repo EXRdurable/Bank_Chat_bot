@@ -10,6 +10,7 @@ const EMPTY_TICKET_FORM = {
   status: 'open',
   description: '',
   logs_id: '',
+  conversation_id: '',
   resolved_at: '',
 };
 
@@ -261,6 +262,7 @@ export default function AdminDashboard() {
       status: ticket.status || 'open',
       description: ticket.description || '',
       logs_id: ticket.logs_id || '',
+      conversation_id: ticket.conversation_id || '',
       resolved_at: ticket.resolved_at || '',
     });
     setActivePage('tickets');
@@ -482,6 +484,15 @@ export default function AdminDashboard() {
               placeholder="LOG-2005"
             />
           </div>
+
+          <div className={styles.formGroup}>
+            <label>Conversation ID</label>
+            <input
+              value={ticketForm.conversation_id}
+              onChange={(event) => setTicketForm({ ...ticketForm, conversation_id: event.target.value })}
+              placeholder="CHAT-..."
+            />
+          </div>
         </div>
 
         <div className={styles.formGroup}>
@@ -517,6 +528,7 @@ export default function AdminDashboard() {
               <th>Status</th>
               <th>Description</th>
               <th>Logs ID</th>
+              <th>Conversation ID</th>
               <th>Created At</th>
               <th>Updated At</th>
               <th>Resolved At</th>
@@ -526,7 +538,7 @@ export default function AdminDashboard() {
           <tbody>
             {!loading && tickets.length === 0 && (
               <tr>
-                <td colSpan="10" className={styles.emptyCell}>No tickets found.</td>
+                <td colSpan="11" className={styles.emptyCell}>No tickets found.</td>
               </tr>
             )}
             {tickets.map((item) => (
@@ -541,6 +553,7 @@ export default function AdminDashboard() {
                 </td>
                 <td className={styles.longCell}>{item.description || '-'}</td>
                 <td>{item.logs_id || '-'}</td>
+                <td>{item.conversation_id || '-'}</td>
                 <td>{formatDateTime(item.created_at)}</td>
                 <td>{formatDateTime(item.updated_at)}</td>
                 <td>{formatDateTime(item.resolved_at)}</td>

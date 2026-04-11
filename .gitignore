@@ -31,3 +31,6 @@ pnpm-debug.log*
 .idea/
 .DS_Store
 Thumbs.db
+
+# Local generated docs archive
+docs.zip

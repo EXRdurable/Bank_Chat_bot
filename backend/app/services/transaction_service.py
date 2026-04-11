@@ -11,7 +11,54 @@ from app.services.transfer_entity_service import TransferEntityService
 
 PIN_PATTERN = re.compile(r'^\d{4}$')
 CANCEL_TOKENS = {'cancel', 'stop', 'no', 'n'}
-FOLLOW_UP_CONFIRM_TOKENS = {'yes', 'y', 'confirm', 'continue', 'use it'}
+FOLLOW_UP_CONFIRM_TOKENS = {
+    'yes',
+    'y',
+    'yeah',
+    'yah',
+    'yep',
+    'yup',
+    'ok',
+    'okay',
+    'sure',
+    'confirm',
+    'continue',
+    'use it',
+    'use this',
+    'yes please',
+    'please do',
+    'go ahead',
+}
+FOLLOW_UP_PREFIX_TOKENS = {
+    'yes',
+    'y',
+    'yeah',
+    'yah',
+    'yep',
+    'yup',
+    'ok',
+    'okay',
+    'sure',
+    'please',
+    'pls',
+    'confirm',
+    'continue',
+    'use',
+    'it',
+    'this',
+    'that',
+    'one',
+    'send',
+    'transfer',
+    'pay',
+    'to',
+    'recipient',
+    'account',
+    'number',
+    'choose',
+    'select',
+    'pick',
+}
 
 
 class TransactionService:
@@ -37,7 +84,46 @@ class TransactionService:
                 slots['account_number'] = cleaned
             elif cleaned and cleaned.lower() not in CANCEL_TOKENS:
                 slots['recipient_name'] = cleaned
+                slot_sources = dict(slots.get('slot_sources') or {})
+                slot_sources['recipient_name'] = 'requested_slot_text'
+                slots['slot_sources'] = slot_sources
         return slots
+
+    def _slot_snapshot(self, slots: dict | None) -> dict:
+        if not slots:
+            return self._empty_slots()
+        return {
+            'amount': slots.get('amount'),
+            'amount_text': slots.get('amount_text'),
+            'recipient_name': slots.get('recipient_name'),
+            'account_number': slots.get('account_number'),
+            'currency': slots.get('currency'),
+            'selected_recipient_id': slots.get('selected_recipient_id'),
+        }
+
+    def _transfer_debug_payload(
+        self,
+        message: str,
+        extracted_slots: dict | None,
+        merged_slots: dict | None,
+        requested_slot: str | None,
+        candidates: list[dict] | None = None,
+        selected_recipient: dict | None = None,
+    ) -> dict:
+        extraction = extracted_slots or {}
+        return {
+            'transfer_extraction': {
+                'message': message,
+                'extractor': extraction.get('extractor_status') or self.transfer_entity_service.get_status(),
+                'raw_entities': extraction.get('raw_entities') or {},
+                'slot_sources': extraction.get('slot_sources') or {},
+                'extracted_slots': self._slot_snapshot(extraction),
+                'merged_slots': self._slot_snapshot(merged_slots),
+                'requested_slot': requested_slot,
+                'candidate_recipients': candidates or [],
+                'selected_recipient': self._candidate_payload(selected_recipient) if selected_recipient else None,
+            }
+        }
 
     def _merge_slots(self, existing: dict, incoming: dict) -> dict:
         merged = self._empty_slots()
@@ -65,6 +151,20 @@ class TransactionService:
             return None
         normalized = re.sub(r'\s+', ' ', value.strip().lower())
         return normalized or None
+
+    def _follow_up_variants(self, value: str) -> set[str]:
+        normalized = self._normalize_name(value)
+        if not normalized:
+            return set()
+
+        variants = {normalized}
+        tokens = normalized.split()
+        while tokens and tokens[0] in FOLLOW_UP_PREFIX_TOKENS:
+            tokens = tokens[1:]
+            candidate = ' '.join(tokens).strip()
+            if candidate:
+                variants.add(candidate)
+        return variants
 
     def _user_display_name(self, user: dict) -> str:
         full_name = ' '.join(part for part in [user.get('first_name'), user.get('last_name')] if part).strip()
@@ -94,6 +194,7 @@ class TransactionService:
         response: str,
         requested_slot: str,
         candidates: list[dict] | None = None,
+        debug: dict | None = None,
     ) -> dict:
         data = {
             'slots': slots,
@@ -108,6 +209,7 @@ class TransactionService:
                 'requested_slot': requested_slot,
                 'candidate_recipients': candidates or [],
                 'slots': slots,
+                'debug': debug,
             },
         }
 
@@ -215,13 +317,15 @@ class TransactionService:
             return None
 
         text = message.strip()
-        normalized = self._normalize_name(text)
-        if text.isdigit():
-            index = int(text) - 1
+        variants = self._follow_up_variants(text)
+
+        numeric_variants = [variant for variant in variants if variant.isdigit()]
+        for variant in numeric_variants:
+            index = int(variant) - 1
             if 0 <= index < len(candidates):
                 return self._find_user_by_id(candidates[index]['id'])
 
-        if len(candidates) == 1 and normalized in FOLLOW_UP_CONFIRM_TOKENS:
+        if len(candidates) == 1 and any(variant in FOLLOW_UP_CONFIRM_TOKENS for variant in variants):
             return self._find_user_by_id(candidates[0]['id'])
 
         for candidate in candidates:
@@ -230,7 +334,7 @@ class TransactionService:
                 self._normalize_name(candidate['display_name']),
                 candidate['account_number'],
             }
-            if normalized in options or text == candidate['account_number']:
+            if any(variant in options for variant in variants):
                 return self._find_user_by_id(candidate['id'])
         return None
 
@@ -347,12 +451,12 @@ class TransactionService:
             'candidates': [],
         }
 
-    def _build_pin_confirmation(self, user: dict, recipient: dict, amount: float) -> dict:
+    def _build_pin_confirmation(self, user: dict, recipient: dict, amount: float, debug: dict | None = None) -> dict:
         if not user.get('pin_hash'):
             return {
                 'response': 'Set your 4-digit transaction PIN in Settings before sending money.',
                 'intent': 'pin_setup_required',
-                'data': None,
+                'data': {'debug': debug} if debug else None,
             }
 
         pending_data = {
@@ -375,6 +479,7 @@ class TransactionService:
                 'amount': amount,
                 'recipient': recipient['username'],
                 'recipient_account_number': recipient['account_number'],
+                'debug': debug,
             },
         }
 
@@ -405,9 +510,17 @@ class TransactionService:
             len(candidate_recipients) == 1 and self._normalize_name(text) in FOLLOW_UP_CONFIRM_TOKENS
         )
         extracted_slots = {}
-        if not (is_numeric_candidate_choice or is_single_candidate_confirmation):
+        if not (selected_recipient or is_numeric_candidate_choice or is_single_candidate_confirmation):
             extracted_slots = self.extract_transfer_slots(text, requested_slot=requested_slot)
         slots = self._merge_slots(slots, extracted_slots)
+        transfer_debug = self._transfer_debug_payload(
+            message=text,
+            extracted_slots=extracted_slots,
+            merged_slots=slots,
+            requested_slot=requested_slot,
+            candidates=candidate_recipients,
+            selected_recipient=selected_recipient,
+        )
 
         recipient_identifiers_present = bool(
             slots.get('selected_recipient_id') or slots.get('recipient_name') or slots.get('account_number')
@@ -420,22 +533,45 @@ class TransactionService:
                 )
             else:
                 response = 'Who would you like to send money to? Reply with a recipient name or account number, or "no" to cancel.'
-            return self._set_slot_state(user['id'], slots, response, requested_slot='recipient')
+            return self._set_slot_state(
+                user['id'],
+                slots,
+                response,
+                requested_slot='recipient',
+                debug=transfer_debug,
+            )
 
         resolution = self._resolve_recipient(user, slots)
         if resolution['status'] != 'resolved':
+            transfer_debug = self._transfer_debug_payload(
+                message=text,
+                extracted_slots=extracted_slots,
+                merged_slots=slots,
+                requested_slot=resolution['requested_slot'],
+                candidates=resolution.get('candidates'),
+                selected_recipient=selected_recipient,
+            )
             return self._set_slot_state(
                 user['id'],
                 slots,
                 resolution['response'],
                 requested_slot=resolution['requested_slot'],
                 candidates=resolution.get('candidates'),
+                debug=transfer_debug,
             )
 
         recipient = resolution['recipient']
         slots['selected_recipient_id'] = int(recipient['id'])
         slots['recipient_name'] = recipient['username']
         slots['account_number'] = recipient['account_number']
+        transfer_debug = self._transfer_debug_payload(
+            message=text,
+            extracted_slots=extracted_slots,
+            merged_slots=slots,
+            requested_slot=requested_slot,
+            candidates=candidate_recipients,
+            selected_recipient=recipient,
+        )
 
         amount = slots.get('amount')
         if amount is None:
@@ -443,18 +579,30 @@ class TransactionService:
                 f'How much would you like to send to {self._user_display_name(recipient)} '
                 f'(@{recipient["username"]})? Reply with the amount or "no" to cancel.'
             )
-            return self._set_slot_state(user['id'], slots, response, requested_slot='amount')
+            return self._set_slot_state(
+                user['id'],
+                slots,
+                response,
+                requested_slot='amount',
+                debug=transfer_debug,
+            )
 
         if float(amount) <= 0:
             response = 'Please enter a valid transfer amount greater than zero, or reply "no" to cancel.'
-            return self._set_slot_state(user['id'], slots, response, requested_slot='amount')
+            return self._set_slot_state(
+                user['id'],
+                slots,
+                response,
+                requested_slot='amount',
+                debug=transfer_debug,
+            )
 
         if int(recipient['id']) == int(user['id']):
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail='Cannot transfer to the same user.')
         if float(user['balance']) < float(amount):
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail='Insufficient balance for this transfer.')
 
-        return self._build_pin_confirmation(user, recipient, float(amount))
+        return self._build_pin_confirmation(user, recipient, float(amount), debug=transfer_debug)
 
     def initiate_transfer(self, user: dict, message: str) -> dict:
         return self._process_transfer_request(user, message)

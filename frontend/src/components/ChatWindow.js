@@ -8,6 +8,10 @@ const BOT_NAME = 'BankBot';
 const HISTORY_LIMIT = 20;
 const CHAT_IDLE_TIMEOUT_MS = 15 * 60 * 1000;
 const CHAT_IDLE_POLL_MS = 30 * 1000;
+const MESSAGE_BOTTOM_THRESHOLD_PX = 80;
+const INITIAL_PROGRESS_LABEL = 'Connecting to backend progress...';
+const FALLBACK_PROGRESS_LABEL = 'Waiting for backend response...';
+const SHOW_INTENT_BADGES = process.env.REACT_APP_SHOW_INTENT_BADGES !== 'false';
 
 const QUICK_ACTIONS = [
   { label: '[Balance] Check Balance', text: 'What is my account balance?' },
@@ -17,9 +21,56 @@ const QUICK_ACTIONS = [
   { label: '[Support] Support', text: 'I need customer support' },
 ];
 
+function shortModelName(value) {
+  if (!value) return 'unknown';
+  const parts = String(value).split('/');
+  return parts[parts.length - 1] || value;
+}
+
+function getUserDisplayName(user) {
+  return user.first_name || user.user_name || user.username;
+}
+
+function getUserBalance(user) {
+  return user?.balance ?? user?.account_balance ?? 0;
+}
+
+function normalizeUserInfo(userInfo) {
+  return {
+    ...userInfo,
+    balance: getUserBalance(userInfo),
+  };
+}
+
+function buildProgressStep(id, label, state = 'active') {
+  return { id, label, state };
+}
+
+function buildPendingMessage(id) {
+  return {
+    id,
+    sender: 'bot',
+    text: INITIAL_PROGRESS_LABEL,
+    time: formatClock(new Date()),
+    intent: null,
+    progressSteps: [buildProgressStep('connect', INITIAL_PROGRESS_LABEL)],
+    status: 'pending',
+    logId: null,
+  };
+}
+
+function buildWaitingProgressPatch() {
+  return {
+    text: FALLBACK_PROGRESS_LABEL,
+    progressSteps: [buildProgressStep('waiting', FALLBACK_PROGRESS_LABEL)],
+  };
+}
+
 const Message = memo(function Message({ msg }) {
   const isBot = msg.sender === 'bot';
   const isPending = msg.status === 'pending';
+  const shouldShowIntent = isBot && !isPending && SHOW_INTENT_BADGES && msg.intent;
+  const progressSteps = Array.isArray(msg.progressSteps) ? msg.progressSteps : [];
 
   return (
     <div className={`${styles.messageRow} ${isBot ? styles.botRow : styles.userRow}`}>
@@ -27,9 +78,38 @@ const Message = memo(function Message({ msg }) {
       <div
         className={`${styles.bubble} ${isBot ? styles.botBubble : styles.userBubble} ${isPending ? styles.pendingBubble : ''}`}
       >
-        <p className={`${styles.text} ${isPending ? styles.pendingText : ''}`}>{msg.text}</p>
-        {msg.intent && msg.intent !== 'fallback' && (
-          <span className={styles.intentBadge}>{msg.intent.replace(/_/g, ' ')}</span>
+        {isPending ? (
+          <div className={styles.pendingWrap}>
+            <div className={styles.pendingIndicatorRow}>
+              <span className={styles.pendingDots} aria-hidden="true">
+                <span />
+                <span />
+                <span />
+              </span>
+              <span className={styles.pendingHeadline}>{msg.text}</span>
+            </div>
+            {progressSteps.length > 0 && (
+              <div className={styles.progressStack}>
+                {progressSteps.map((step) => (
+                  <div
+                    key={`${msg.id}-${step.id}`}
+                    className={`${styles.progressStep} ${styles[`progressStep${step.state === 'error' ? 'Error' : step.state === 'done' ? 'Done' : 'Active'}`]}`}
+                  >
+                    <span className={styles.progressStepDot} />
+                    <span className={styles.progressStepLabel}>{step.label}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        ) : (
+          <p className={styles.text}>{msg.text}</p>
+        )}
+        {shouldShowIntent && (
+          <div className={styles.intentMeta}>
+            <span className={styles.intentLabel}>Intent</span>
+            <span className={styles.intentBadge}>{msg.intent}</span>
+          </div>
         )}
         <span className={styles.time}>{msg.time}</span>
       </div>
@@ -71,11 +151,76 @@ function createConversationId() {
   return `CHAT-${Date.now()}-${Math.random().toString(16).slice(2, 10)}`;
 }
 
+function createRequestId() {
+  if (typeof window !== 'undefined' && window.crypto?.randomUUID) {
+    return `REQ-${window.crypto.randomUUID()}`;
+  }
+
+  return `REQ-${Date.now()}-${Math.random().toString(16).slice(2, 10)}`;
+}
+
+function parseProgressPayload(raw, fallbackType) {
+  try {
+    const payload = JSON.parse(raw);
+    return {
+      type: fallbackType,
+      step: String(payload.step || fallbackType),
+      label: String(payload.label || 'Working on your request...'),
+    };
+  } catch {
+    return {
+      type: fallbackType,
+      step: fallbackType,
+      label: 'Working on your request...',
+    };
+  }
+}
+
+function advanceProgressSteps(existingSteps, event) {
+  const steps = Array.isArray(existingSteps)
+    ? existingSteps.map((step) => ({ ...step }))
+    : [];
+  const lastIndex = steps.length - 1;
+
+  if (event.type === 'progress') {
+    if (lastIndex >= 0 && steps[lastIndex].state === 'active') {
+      steps[lastIndex].state = 'done';
+    }
+    steps.push({
+      id: event.step || `step-${steps.length + 1}`,
+      label: event.label,
+      state: 'active',
+    });
+  } else if (event.type === 'complete') {
+    if (lastIndex >= 0 && steps[lastIndex].state === 'active') {
+      steps[lastIndex].state = 'done';
+    }
+    if (!steps.length || steps[steps.length - 1].label !== event.label) {
+      steps.push({
+        id: event.step || 'complete',
+        label: event.label,
+        state: 'done',
+      });
+    }
+  } else if (event.type === 'failed') {
+    if (lastIndex >= 0 && steps[lastIndex].state === 'active') {
+      steps[lastIndex].state = 'error';
+    }
+    steps.push({
+      id: event.step || `failed-${steps.length + 1}`,
+      label: event.label,
+      state: 'error',
+    });
+  }
+
+  return steps.slice(-5);
+}
+
 function buildGreetingMessage(user, conversationId) {
   return {
     id: `${conversationId}-greeting`,
     sender: 'bot',
-    text: `Hello ${user.first_name || user.user_name || user.username}! I'm BankBot, your personal banking assistant. How can I help you today?`,
+    text: `Hello ${getUserDisplayName(user)}! I'm BankBot, your personal banking assistant. How can I help you today?`,
     time: formatClock(new Date()),
     intent: null,
     logId: null,
@@ -91,7 +236,8 @@ function buildMessagesFromSession(session, user) {
     ...message,
     text: message.text || (message.sender === 'user' ? '[REDACTED]' : ''),
     time: formatClock(message.created_at || new Date()),
-    intent: null,
+    intent: message.intent ?? null,
+    progressSteps: [],
     status: null,
   }));
 }
@@ -116,8 +262,17 @@ export default function ChatWindow({ onOpenSettings }) {
   const activeConversationIdRef = useRef(initialConversationIdRef.current);
   const loadingRef = useRef(false);
   const hasSessionActivityRef = useRef(false);
+  const progressSourceRef = useRef(null);
 
   const activeSession = historySessions.find((session) => session.conversation_id === activeConversationId) || null;
+  const transferEntityStatus = systemStatus?.transfer_entities || null;
+  const latestBotIntent = messages
+    .slice()
+    .reverse()
+    .find((message) => message.sender === 'bot' && !message.status && message.intent)?.intent || null;
+  const displayBalance = getUserBalance(userInfo || user);
+  const displayAccountNumber = userInfo?.account_number || user.account_number || '-';
+  const displayUserName = getUserDisplayName(user);
 
   useEffect(() => {
     activeConversationIdRef.current = activeConversationId;
@@ -147,11 +302,105 @@ export default function ChatWindow({ onOpenSettings }) {
     setMessages(prev => [...prev, message]);
   }, []);
 
-  const updateMessage = useCallback((id, patch) => {
+  const updateMessage = useCallback((id, patchOrUpdater) => {
     setMessages(prev => prev.map(message => (
-      message.id === id ? { ...message, ...patch } : message
+      message.id === id
+        ? {
+          ...message,
+          ...(typeof patchOrUpdater === 'function' ? patchOrUpdater(message) : patchOrUpdater),
+        }
+        : message
     )));
   }, []);
+
+  const closeProgressStream = useCallback(() => {
+    if (!progressSourceRef.current) return;
+    progressSourceRef.current.close();
+    progressSourceRef.current = null;
+  }, []);
+
+  useEffect(() => () => {
+    closeProgressStream();
+  }, [closeProgressStream]);
+
+  const applyProgressEvent = useCallback((messageId, eventType, payload) => {
+    updateMessage(messageId, (message) => {
+      const progressSteps = advanceProgressSteps(message.progressSteps, { ...payload, type: eventType });
+      const latestStep = progressSteps[progressSteps.length - 1];
+      return {
+        text: latestStep?.label || message.text,
+        progressSteps,
+      };
+    });
+  }, [updateMessage]);
+
+  const openProgressStream = useCallback((requestId, messageId) => {
+    if (typeof EventSource === 'undefined') {
+      return Promise.resolve(false);
+    }
+
+    return new Promise((resolve, reject) => {
+      closeProgressStream();
+
+      const streamUrl = chatAPI.getProgressStreamUrl(requestId);
+      const source = new EventSource(streamUrl);
+      const disposeSource = () => {
+        source.close();
+        if (progressSourceRef.current === source) {
+          progressSourceRef.current = null;
+        }
+      };
+      let settled = false;
+
+      const settle = (callback, value) => {
+        if (settled) return;
+        settled = true;
+        window.clearTimeout(timeoutId);
+        callback(value);
+      };
+
+      const timeoutId = window.setTimeout(() => {
+        disposeSource();
+        settle(reject, new Error('Progress stream timed out.'));
+      }, 4000);
+
+      source.onopen = () => {
+        progressSourceRef.current = source;
+        settle(resolve, true);
+      };
+
+      source.onerror = () => {
+        if (!settled) {
+          disposeSource();
+          settle(reject, new Error('Progress stream unavailable.'));
+        } else if (source.readyState === EventSource.CLOSED && progressSourceRef.current === source) {
+          closeProgressStream();
+        }
+      };
+
+      source.addEventListener('progress', (event) => {
+        applyProgressEvent(messageId, 'progress', parseProgressPayload(event.data, 'progress'));
+      });
+
+      source.addEventListener('complete', (event) => {
+        applyProgressEvent(messageId, 'complete', parseProgressPayload(event.data, 'complete'));
+        if (progressSourceRef.current === source) {
+          closeProgressStream();
+        } else {
+          disposeSource();
+        }
+      });
+
+      source.addEventListener('failed', (event) => {
+        applyProgressEvent(messageId, 'failed', parseProgressPayload(event.data, 'failed'));
+        if (progressSourceRef.current === source) {
+          closeProgressStream();
+        } else {
+          disposeSource();
+        }
+      });
+    });
+  }, [applyProgressEvent, closeProgressStream]);
 
   const resetConversationLocally = useCallback((reason = 'manual') => {
     const nextConversationId = createConversationId();
@@ -242,7 +491,7 @@ export default function ChatWindow({ onOpenSettings }) {
     const element = messagesRef.current;
     if (!element) return;
 
-    const nearBottom = element.scrollHeight - element.scrollTop - element.clientHeight < 80;
+    const nearBottom = element.scrollHeight - element.scrollTop - element.clientHeight < MESSAGE_BOTTOM_THRESHOLD_PX;
     if (!nearBottom) return;
 
     requestAnimationFrame(() => {
@@ -250,20 +499,76 @@ export default function ChatWindow({ onOpenSettings }) {
     });
   }, [messages]);
 
-  useEffect(() => {
-    chatAPI.getUser()
-      .then(response => setUserInfo({
-        ...response.data,
-        balance: response.data.balance ?? response.data.account_balance ?? 0,
-      }))
-      .catch(() => {});
+  const refreshUserInfo = useCallback(async (syncBalance = false) => {
+    try {
+      const response = await chatAPI.getUser();
+      const nextUserInfo = normalizeUserInfo(response.data);
+      setUserInfo(nextUserInfo);
+      if (syncBalance) {
+        updateBalance(nextUserInfo.balance);
+      }
+      return nextUserInfo;
+    } catch {
+      return null;
+    }
+  }, [updateBalance]);
+
+  const refreshSystemStatus = useCallback(async () => {
+    try {
+      const { data } = await chatAPI.getSystemStatus();
+      setSystemStatus(data);
+      return data;
+    } catch {
+      return null;
+    }
   }, []);
 
+  const applyBalanceUpdate = useCallback((balance) => {
+    updateBalance(balance);
+    setUserInfo(prev => (
+      prev
+        ? { ...prev, balance, account_balance: balance }
+        : prev
+    ));
+  }, [updateBalance]);
+
+  const handleChatResponse = useCallback(async (data) => {
+    switch (data.intent) {
+      case 'check_balance':
+        if (data.data?.balance !== undefined) {
+          applyBalanceUpdate(data.data.balance);
+        }
+        break;
+      case 'send_money':
+        if (data.data) {
+          const accountSuffix = data.data.recipient_account_number
+            ? ` (A/C: ${data.data.recipient_account_number})`
+            : '';
+          toast.success(`Sent NRS ${data.data.amount} to ${data.data.recipient}${accountSuffix}`);
+          await refreshUserInfo(true);
+        }
+        break;
+      case 'send_money_confirm':
+      case 'pin_setup_required':
+        toast.info(data.response);
+        break;
+      case 'support_ticket':
+        if (data.data?.ticket_id) {
+          toast.success(`Support ticket #${data.data.ticket_id} created.`);
+        }
+        break;
+      default:
+        break;
+    }
+  }, [applyBalanceUpdate, refreshUserInfo]);
+
   useEffect(() => {
-    chatAPI.getSystemStatus()
-      .then(({ data }) => setSystemStatus(data))
-      .catch(() => {});
-  }, []);
+    refreshUserInfo();
+  }, [refreshUserInfo]);
+
+  useEffect(() => {
+    refreshSystemStatus();
+  }, [refreshSystemStatus]);
 
   useEffect(() => {
     loadChatHistory({
@@ -311,77 +616,50 @@ export default function ChatWindow({ onOpenSettings }) {
     });
 
     const pendingId = `pending-${Date.now()}`;
-    addMessage({
-      id: pendingId,
-      sender: 'bot',
-      text: '...',
-      time: formatClock(new Date()),
-      intent: null,
-      status: 'pending',
-      logId: null,
-    });
+    const requestId = createRequestId();
+    addMessage(buildPendingMessage(pendingId));
     setLoading(true);
 
     try {
-      const { data } = await chatAPI.sendMessage(trimmed, conversationId);
+      try {
+        await openProgressStream(requestId, pendingId);
+      } catch {
+        updateMessage(pendingId, buildWaitingProgressPatch());
+      }
+
+      const { data } = await chatAPI.sendMessage(trimmed, conversationId, requestId);
 
       updateMessage(pendingId, {
         text: data.response,
         intent: data.intent,
+        progressSteps: [],
         status: null,
       });
 
-      if (data.intent === 'check_balance' && data.data?.balance !== undefined) {
-        updateBalance(data.data.balance);
-        setUserInfo(prev => prev ? { ...prev, balance: data.data.balance, account_balance: data.data.balance } : prev);
-      }
-
-      if (data.intent === 'send_money' && data.data) {
-        const accountSuffix = data.data.recipient_account_number
-          ? ` (A/C: ${data.data.recipient_account_number})`
-          : '';
-        toast.success(`Sent NRS ${data.data.amount} to ${data.data.recipient}${accountSuffix}`);
-        chatAPI.getUser().then(response => {
-          const updated = {
-            ...response.data,
-            balance: response.data.balance ?? response.data.account_balance ?? 0,
-          };
-          setUserInfo(updated);
-          updateBalance(updated.balance);
-        }).catch(() => {});
-      }
-
-      if (data.intent === 'send_money_confirm') {
-        toast.info(data.response);
-      }
-
-      if (data.intent === 'pin_setup_required') {
-        toast.info(data.response);
-      }
-
-      if (data.intent === 'support_ticket' && data.data?.ticket_id) {
-        toast.success(`Support ticket #${data.data.ticket_id} created.`);
-      }
+      await handleChatResponse(data);
 
       await loadChatHistory({
         preferredConversationId: conversationId,
         keepCurrentIfMissing: true,
         syncMessages: false,
       });
+      refreshSystemStatus();
     } catch (err) {
       const message = err.response?.data?.detail || 'Something went wrong. Please try again.';
       updateMessage(pendingId, {
         text: `Error: ${message}`,
         intent: 'error',
+        progressSteps: [],
         status: null,
       });
       toast.error(message);
     } finally {
+      closeProgressStream();
       setLoading(false);
       setPendingQuick(null);
       inputRef.current?.focus();
     }
-  }, [addMessage, input, loadChatHistory, loading, markChatActivity, updateBalance, updateMessage]);
+  }, [addMessage, closeProgressStream, handleChatResponse, input, loadChatHistory, loading, markChatActivity, openProgressStream, refreshSystemStatus, updateMessage]);
 
   const handleKey = (event) => {
     if (event.key === 'Enter' && !event.shiftKey) {
@@ -406,10 +684,10 @@ export default function ChatWindow({ onOpenSettings }) {
         <div className={styles.accountCard}>
           <p className={styles.accountLabel}>Account Balance</p>
           <p className={styles.accountBalance}>
-            NRS {(userInfo?.balance ?? user.account_balance ?? user.balance ?? 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+            NRS {displayBalance.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
           </p>
           <p className={styles.accountNumber}>
-            {userInfo?.account_number || user.account_number || '-'}
+            {displayAccountNumber}
           </p>
         </div>
 
@@ -536,12 +814,26 @@ export default function ChatWindow({ onOpenSettings }) {
                   Cache: {systemStatus.cache.mode === 'redis' ? 'Redis' : 'Memory'}
                 </span>
               )}
+              {transferEntityStatus && (
+                <span
+                  className={`${styles.statusChip} ${transferEntityStatus.working ? styles.statusChipOk : styles.statusChipWarn}`}
+                  title={transferEntityStatus.detail}
+                >
+                  Transfer NLP: {transferEntityStatus.working ? shortModelName(transferEntityStatus.model_name) : transferEntityStatus.mode}
+                </span>
+              )}
+              <span
+                className={`${styles.intentChip} ${latestBotIntent ? styles.intentChipActive : styles.intentChipIdle}`}
+                title={latestBotIntent ? `Latest detected intent: ${latestBotIntent}` : 'Intent will appear here after the next bot response.'}
+              >
+                Intent: {latestBotIntent || 'waiting'}
+              </span>
               <span className={styles.sessionChip}>
                 {isDraftConversation ? 'Fresh chat' : `Session: ${formatHistoryTimestamp(activeSession?.started_at || activeSession?.last_message_at)}`}
               </span>
               <span className={styles.idleChip}>Auto new chat after 15m idle</span>
               <span className={styles.welcomeUser}>
-                User: {user.first_name || user.user_name || user.username}
+                User: {displayUserName}
               </span>
             </div>
           </div>

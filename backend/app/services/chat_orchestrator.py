@@ -10,6 +10,7 @@ from app.services.help_service import HelpService
 from app.services.history_service import HistoryService
 from app.services.intent_model_service import IntentModelService
 from app.services.policy_rag_service import PolicyRAGService
+from app.services.progress_service import progress_service
 from app.services.presidio_service import PresidioService
 from app.services.redis_service import RedisService
 from app.services.ticket_service import TicketService
@@ -17,6 +18,47 @@ from app.services.transaction_service import TransactionService
 
 
 class ChatOrchestrator:
+    ACKNOWLEDGEMENT_MESSAGES = {
+        'ok',
+        'okay',
+        'k',
+        'kk',
+        'sure',
+        'alright',
+        'all right',
+        'got it',
+        'understood',
+        'noted',
+        'fine',
+        'cool',
+        'thanks',
+        'thank you',
+        'thx',
+    }
+    HELP_FOLLOWUP_AFFIRMATIVES = {
+        'yes',
+        'y',
+        'yes please',
+        'please do',
+        'do it',
+        'go ahead',
+        'create ticket',
+        'open ticket',
+        'raise ticket',
+        'log ticket',
+        'create a ticket',
+        'open a ticket',
+        'raise a ticket',
+        'log a ticket',
+        'create support ticket',
+        'open support ticket',
+        'raise support ticket',
+        'log support ticket',
+        'ticket please',
+        'support ticket please',
+    }
+    NEGATIVE_MESSAGES = {'no', 'n', 'cancel', 'stop', 'no thanks', 'no thank you', 'not now'}
+
     def __init__(self) -> None:
         self.balance_service = BalanceService()
         self.history_service = HistoryService()
@@ -33,6 +75,65 @@ class ChatOrchestrator:
 
     def _match_greeting(self, message: str) -> bool:
         return bool(re.fullmatch(r'\s*(hi|hello|hey|hii+|hola|good morning|good afternoon|good evening)\s*[!.]?\s*', message, re.IGNORECASE))
+
+    def _normalize_message(self, message: str) -> str:
+        cleaned = re.sub(r'[^a-z0-9\s]', ' ', message.lower())
+        return re.sub(r'\s+', ' ', cleaned).strip()
+
+    def _is_acknowledgement(self, message: str) -> bool:
+        return self._normalize_message(message) in self.ACKNOWLEDGEMENT_MESSAGES
+
+    def _emit_progress(self, request_id: str | None, step: str, label: str) -> None:
+        progress_service.emit(request_id, step, label)
+
+    def _derive_ticket_type(self, *labels: str | None) -> str:
+        for label in labels:
+            normalized = (label or '').strip().lower()
+            if not normalized or normalized in {'ticket_generation', 'fallback'}:
+                continue
+            if normalized.startswith('help_'):
+                normalized = normalized.removeprefix('help_')
+            elif normalized.endswith('_help'):
+                normalized = normalized.removesuffix('_help')
+            normalized = re.sub(r'[^a-z0-9_]+', '_', normalized).strip('_')
+            if normalized and normalized not in {'general', 'services'}:
+                return normalized
+        return 'support'
+
+    def _acknowledgement_result(self, followup_closed: bool = False) -> dict:
+        response = (
+            'Okay. No support ticket was created. Let me know if you need anything else.'
+            if followup_closed
+            else 'Okay. Let me know if you need anything else.'
+        )
+        return {
+            'response': response,
+            'intent': 'acknowledgement',
+            'data': None,
+        }
+
+    def _support_ticket_result(self, ticket_id: int) -> dict:
+        return {
+            'response': f'Support ticket #{ticket_id} created successfully.',
+            'intent': 'support_ticket',
+            'data': {'ticket_id': ticket_id},
+        }
+
+    def _create_support_ticket(
+        self,
+        *,
+        user_id: int,
+        ticket_type: str,
+        description: str,
+        conversation_id: str | None = None,
+    ) -> dict:
+        ticket = self.ticket_service.create_ticket(
+            user_id=user_id,
+            ticket_type=ticket_type,
+            description=description,
+            conversation_id=conversation_id,
+        )
+        return self._support_ticket_result(ticket['ticket_id'])
 
     def _pending_pin_message(self, pending_state: dict) -> dict:
         data = pending_state.get('data') or {}
@@ -84,10 +185,18 @@ class ChatOrchestrator:
             },
         }
 
-    def _handle_pending_state(self, user: dict, message: str, pending_state: dict) -> dict | None:
-        text = message.strip().lower()
+    def _handle_pending_state(
+        self,
+        user: dict,
+        message: str,
+        pending_state: dict,
+        conversation_id: str | None = None,
+        request_id: str | None = None,
+    ) -> dict | None:
+        text = self._normalize_message(message)
         if pending_state['kind'] == 'transaction_pin_confirmation':
             if text in {'cancel', 'stop', 'no', 'n'}:
+                self._emit_progress(request_id, 'pending_transfer_cancel', 'Cancelling pending transfer')
                 self.redis_service.clear_pending_state(user['id'])
                 return {
                     'response': 'Transfer cancelled. No money was sent.',
@@ -95,33 +204,40 @@ class ChatOrchestrator:
                     'data': None,
                 }
             if re.fullmatch(r'\d{4}', message.strip()):
+                self._emit_progress(request_id, 'transfer_confirmation', 'Confirming transfer with PIN')
                 return self.transaction_service.confirm_transfer(user, pending_state, message.strip())
+            self._emit_progress(request_id, 'pending_transfer_prompt', 'Waiting for the pending transfer details')
             return self._pending_pin_message(pending_state)
         if pending_state['kind'] == 'transaction_slot_filling':
+            self._emit_progress(request_id, 'pending_transfer_review', 'Reviewing pending transfer details')
             prediction = self.classify_intent(message)
             if text not in {'cancel', 'stop', 'no', 'n'} and prediction['intent'] not in {'transaction_send', 'fallback'}:
                 return self._pending_slot_message(pending_state)
             return self.transaction_service.continue_transfer(user, pending_state, message)
         if pending_state['kind'] == 'help_followup':
-            if any(token in text for token in ['yes', 'ticket', 'create', 'open']):
-                ticket = self.ticket_service.create_ticket(
-                    user_id=user['id'],
-                    ticket_type='support',
-                    description=pending_state['data']['original_message'],
-                )
+            if text in self.HELP_FOLLOWUP_AFFIRMATIVES:
+                pending_data = pending_state.get('data') or {}
+                self._emit_progress(request_id, 'ticket_creation', 'Creating support ticket')
                 self.redis_service.clear_pending_state(user['id'])
-                return {
-                    'response': f'Support ticket #{ticket["ticket_id"]} created successfully.',
-                    'intent': 'support_ticket',
-                    'data': {'ticket_id': ticket['ticket_id']},
-                }
-            if text in {'no', 'n', 'cancel'}:
+                return self._create_support_ticket(
+                    user_id=user['id'],
+                    ticket_type=pending_data.get('ticket_type') or 'support',
+                    description=pending_data.get('original_message') or message,
+                    conversation_id=conversation_id,
+                )
+            if text in self.NEGATIVE_MESSAGES:
+                self._emit_progress(request_id, 'followup_close', 'Closing ticket follow-up')
                 self.redis_service.clear_pending_state(user['id'])
                 return {
                     'response': 'Okay, no support ticket was created.',
                     'intent': 'help_followup_cancelled',
                     'data': None,
                 }
+            if self._is_acknowledgement(message):
+                self._emit_progress(request_id, 'followup_acknowledgement', 'Closing ticket follow-up')
+                self.redis_service.clear_pending_state(user['id'])
+                return self._acknowledgement_result(followup_closed=True)
+            self.redis_service.clear_pending_state(user['id'])
         return None
 
     def _format_history(self, items: list[dict]) -> str:
@@ -158,6 +274,24 @@ class ChatOrchestrator:
         )
         return self.presidio_service.redact(normalized)
 
+    def _persist_result(
+        self,
+        user_id: int,
+        message: str,
+        result: dict,
+        conversation_id: str | None = None,
+        request_id: str | None = None,
+    ) -> dict:
+        self._emit_progress(request_id, 'chat_log_save', 'Saving chat log')
+        logs_id = self.save_log(user_id, message, result['response'], conversation_id)
+        if result.get('intent') == 'support_ticket':
+            ticket_id = (result.get('data') or {}).get('ticket_id')
+            if ticket_id:
+                self._emit_progress(request_id, 'ticket_link', 'Linking ticket to the conversation log')
+                self.ticket_service.attach_log_context(ticket_id, logs_id, conversation_id)
+        progress_service.complete(request_id, 'Done')
+        return result
+
     def save_log(self, user_id: int, user_input: str, bot_response: str, conversation_id: str | None = None) -> str:
         logs_id = f'LOG-{uuid.uuid4().hex[:12].upper()}'
         normalized_conversation_id = (conversation_id or '').strip() or None
@@ -179,15 +313,85 @@ class ChatOrchestrator:
     def reset_chat_state(self, user_id: int) -> None:
         self.redis_service.clear_pending_state(user_id)
 
-    def handle_message(self, user: dict, message: str, conversation_id: str | None = None) -> dict:
+    def _handle_classified_intent(
+        self,
+        user: dict,
+        message: str,
+        prediction: dict,
+        conversation_id: str | None = None,
+        request_id: str | None = None,
+    ) -> dict:
+        intent = prediction['intent']
+        if intent == 'transaction_send':
+            self._emit_progress(request_id, 'transfer_flow', 'Preparing transfer workflow')
+            return self.transaction_service.initiate_transfer(user, message)
+        if intent == 'balance_check':
+            self._emit_progress(request_id, 'balance_lookup', 'Fetching account balance')
+            balance = self.balance_service.get_balance(user['id'])
+            return {
+                'response': f'Your current account balance is NRS {balance:.2f}.',
+                'intent': 'check_balance',
+                'data': {'balance': balance},
+            }
+        if intent == 'transaction_history':
+            self._emit_progress(request_id, 'history_lookup', 'Loading transaction history')
+            history = self.history_service.get_transactions(user['id'])
+            return {
+                'response': self._format_history(history),
+                'intent': 'transaction_history',
+                'data': {'transactions': history},
+            }
+        if intent == 'policy_queries':
+            self._emit_progress(request_id, 'policy_lookup', 'Searching policy knowledge')
+            return self.policy_rag_service.answer_question(message)
+        if intent == 'help_general':
+            self._emit_progress(request_id, 'help_lookup', 'Looking up support guidance')
+            result = self.help_service.answer_help_question(message, prediction.get('fine_label'))
+            if result['data'] and result['data'].get('offer_ticket'):
+                help_item = result['data'].get('help_item') or {}
+                self._emit_progress(request_id, 'followup_state_save', 'Saving follow-up state')
+                self.redis_service.set_pending_state(
+                    user['id'],
+                    'help_followup',
+                    {
+                        'original_message': message,
+                        'ticket_type': self._derive_ticket_type(help_item.get('label'), prediction.get('fine_label')),
+                    },
+                )
+            return result
+        if intent == 'ticket_generation':
+            self._emit_progress(request_id, 'ticket_creation', 'Creating support ticket')
+            return self._create_support_ticket(
+                user_id=user['id'],
+                ticket_type='support',
+                description=message,
+                conversation_id=conversation_id,
+            )
+
+        self._emit_progress(request_id, 'fallback_response', 'Preparing fallback response')
+        return {
+            'response': 'I could not map that request clearly. Try asking about balance, transfer, policy, history, or support.',
+            'intent': 'fallback',
+            'data': None,
+        }
+
+    def handle_message(
+        self,
+        user: dict,
+        message: str,
+        conversation_id: str | None = None,
+        request_id: str | None = None,
+    ) -> dict:
+        self._emit_progress(request_id, 'session_state', 'Reading session state')
         pending_state = self.redis_service.get_pending_state(user['id'])
         if pending_state:
-            result = self._handle_pending_state(user, message, pending_state)
+            self._emit_progress(request_id, 'pending_request', 'Continuing pending request')
+            result = self._handle_pending_state(user, message, pending_state, conversation_id, request_id)
             if result:
-                self.save_log(user['id'], message, result['response'], conversation_id)
-                return result
+                return self._persist_result(user['id'], message, result, conversation_id, request_id)
 
         if self._match_greeting(message):
+            self._emit_progress(request_id, 'greeting', 'Preparing greeting response')
             result = {
                 'response': (
                     f'Hello {user["first_name"] or user["username"]}! '
@@ -196,50 +400,14 @@ class ChatOrchestrator:
                 'intent': 'greeting',
                 'data': None,
             }
-            self.save_log(user['id'], message, result['response'], conversation_id)
-            return result
+            return self._persist_result(user['id'], message, result, conversation_id, request_id)
 
+        if self._is_acknowledgement(message):
+            self._emit_progress(request_id, 'acknowledgement', 'Preparing acknowledgement response')
+            result = self._acknowledgement_result()
+            return self._persist_result(user['id'], message, result, conversation_id, request_id)
+
+        self._emit_progress(request_id, 'intent_classification', 'Checking intent')
         prediction = self.classify_intent(message)
-        intent = prediction['intent']
-        if intent == 'transaction_send':
-            result = self.transaction_service.initiate_transfer(user, message)
-        elif intent == 'balance_check':
-            balance = self.balance_service.get_balance(user['id'])
-            result = {
-                'response': f'Your current account balance is NRS {balance:.2f}.',
-                'intent': 'check_balance',
-                'data': {'balance': balance},
-            }
-        elif intent == 'transaction_history':
-            history = self.history_service.get_transactions(user['id'])
-            result = {
-                'response': self._format_history(history),
-                'intent': 'transaction_history',
-                'data': {'transactions': history},
-            }
-        elif intent == 'policy_queries':
-            result = self.policy_rag_service.answer_question(message)
-        elif intent == 'help_general':
-            result = self.help_service.answer_help_question(message, prediction.get('fine_label'))
-            if result['data'] and result['data'].get('offer_ticket'):
-                self.redis_service.set_pending_state(
-                    user['id'],
-                    'help_followup',
-                    {'original_message': message},
-                )
-        elif intent == 'ticket_generation':
-            ticket = self.ticket_service.create_ticket(user['id'], 'support', message)
-            result = {
-                'response': f'Support ticket #{ticket["ticket_id"]} created successfully.',
-                'intent': 'support_ticket',
-                'data': {'ticket_id': ticket['ticket_id']},
-            }
-        else:
-            result = {
-                'response': 'I could not map that request clearly. Try asking about balance, transfer, policy, history, or support.',
-                'intent': 'fallback',
-                'data': None,
-            }
-
-        self.save_log(user['id'], message, result['response'], conversation_id)
-        return result
+        result = self._handle_classified_intent(user, message, prediction, conversation_id, request_id)
+        return self._persist_result(user['id'], message, result, conversation_id, request_id)

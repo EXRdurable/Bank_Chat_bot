@@ -1,5 +1,6 @@
 import csv
 import json
+import re
 import urllib.error
 import urllib.request
 
@@ -7,6 +8,8 @@ from app.core.config import ML_DIR, OLLAMA_MODEL, OLLAMA_URL
 
 
 class HelpService:
+    TOKEN_PATTERN = re.compile(r'[a-z0-9]+')
+
     def __init__(self) -> None:
         self.help_items = self._load_help_items()
 
@@ -17,9 +20,22 @@ class HelpService:
         with open(file_path, 'r', encoding='utf-8', errors='ignore', newline='') as file_obj:
             return list(csv.DictReader(file_obj))
 
+    def _tokens(self, text: str) -> list[str]:
+        return [token for token in self.TOKEN_PATTERN.findall(text.lower()) if len(token) > 1]
+
     def _score(self, question: str, item: dict) -> int:
-        text = ' '.join(str(item.get(key, '')) for key in item.keys()).lower()
-        return sum(1 for token in question.lower().split() if token in text)
+        item_tokens = set(self._tokens(' '.join(str(item.get(key, '')) for key in item.keys())))
+        if not item_tokens:
+            return 0
+        return sum(1 for token in self._tokens(question) if token in item_tokens)
+
+    def _best_candidate(self, question: str, candidates: list[dict]) -> tuple[dict | None, int]:
+        if not candidates:
+            return None, 0
+
+        scored_candidates = [(self._score(question, item), item) for item in candidates]
+        best_score, best_item = max(scored_candidates, key=lambda candidate: candidate[0])
+        return best_item, best_score
 
     def _ollama_answer(self, question: str, context: dict) -> str | None:
         prompt = (
@@ -52,7 +68,20 @@ class HelpService:
         if not candidates:
             candidates = self.help_items
 
-        item = max(candidates, key=lambda row: self._score(question, row))
+        item, score = self._best_candidate(question, candidates)
+        if score <= 0 and fine_label:
+            item, score = self._best_candidate(question, self.help_items)
+
+        if not item or score <= 0:
+            return {
+                'response': (
+                    'I can help with cards, loans, checkbooks, account access, and general banking support. '
+                    'Please tell me what you need in a bit more detail.'
+                ),
+                'intent': 'help_general',
+                'data': {'offer_ticket': False},
+            }
+
         llm_answer = self._ollama_answer(question, item)
         response = (
             llm_answer.strip()

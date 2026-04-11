@@ -2,7 +2,7 @@ import re
 from collections import defaultdict
 from difflib import SequenceMatcher
 
-from app.core.config import TRANSFER_ENTITY_MODEL_NAME
+from app.core.config import TRANSFER_ENTITY_MODEL_NAME, TRANSFER_ENTITY_MODEL_ONLY
 
 try:
     import torch
@@ -21,6 +21,9 @@ RECIPIENT_FILLER_PATTERN = re.compile(
     r'(?i)\b(?:send|transfer|pay|to|account|a/c|acc(?:ount)?|number|no|please|pls|plz|kindly|using|use|with|via|for|my|this|beneficiary)\b'
 )
 PUNCTUATION_PATTERN = re.compile(r'[^a-zA-Z0-9\s._-]+')
+REQUEST_PREFIX_PATTERN = re.compile(
+    r'(?i)^(?:(?:can|could|would|will)\s+you\s+|i\s+(?:want|need|wanna)\s+(?:to\s+)?|i(?:\s+would)?\s+like\s+to\s+)+'
+)
 ACTION_HINTS = {'send', 'transfer', 'pay'}
 
 AMOUNT_SUFFIXES = {
@@ -40,6 +43,24 @@ class TransferEntityService:
     _model = None
     _status = None
 
+    @classmethod
+    def _status_payload(cls, mode: str, working: bool, detail: str) -> dict:
+        return {
+            'mode': mode,
+            'working': working,
+            'model_name': TRANSFER_ENTITY_MODEL_NAME,
+            'model_only': TRANSFER_ENTITY_MODEL_ONLY,
+            'detail': detail,
+        }
+
+    def _strip_request_prefix(self, value: str) -> str:
+        candidate = value
+        while True:
+            stripped = REQUEST_PREFIX_PATTERN.sub('', candidate).strip()
+            if stripped == candidate:
+                return stripped
+            candidate = stripped
+
     def _ensure_initialized(self) -> None:
         if TransferEntityService._status is not None:
             return
@@ -48,30 +69,34 @@ class TransferEntityService:
     @classmethod
     def _initialize(cls) -> None:
         if torch is None or AutoTokenizer is None or AutoModelForTokenClassification is None:
-            cls._status = {
-                'mode': 'regex_fallback',
-                'working': False,
-                'detail': 'torch and transformers are required for transfer entity extraction.',
-            }
+            cls._status = cls._status_payload(
+                mode='regex_fallback',
+                working=False,
+                detail='torch and transformers are required for transfer entity extraction.',
+            )
             return
 
         try:
             cls._tokenizer = AutoTokenizer.from_pretrained(TRANSFER_ENTITY_MODEL_NAME)
             cls._model = AutoModelForTokenClassification.from_pretrained(TRANSFER_ENTITY_MODEL_NAME)
             cls._model.eval()
-            cls._status = {
-                'mode': 'transactor_aiba',
-                'working': True,
-                'detail': f'Loaded {TRANSFER_ENTITY_MODEL_NAME} for transfer slot extraction.',
-            }
+            cls._status = cls._status_payload(
+                mode='transactor_aiba',
+                working=True,
+                detail=f'Loaded {TRANSFER_ENTITY_MODEL_NAME} for transfer slot extraction.',
+            )
         except Exception as exc:
             cls._tokenizer = None
             cls._model = None
-            cls._status = {
-                'mode': 'regex_fallback',
-                'working': False,
-                'detail': f'Could not load {TRANSFER_ENTITY_MODEL_NAME}: {exc}',
-            }
+            cls._status = cls._status_payload(
+                mode='regex_fallback',
+                working=False,
+                detail=f'Could not load {TRANSFER_ENTITY_MODEL_NAME}: {exc}',
+            )
+
+    def warm_up(self) -> dict:
+        self._ensure_initialized()
+        return self.get_status()
 
     def _model_extract(self, text: str) -> dict[str, list[str]]:
         if not text or not self._tokenizer or not self._model or not torch:
@@ -187,6 +212,7 @@ class TransferEntityService:
             return None
         compact = PUNCTUATION_PATTERN.sub(' ', value)
         compact = RECIPIENT_FILLER_PATTERN.sub(' ', compact)
+        compact = self._strip_request_prefix(compact)
         compact = re.sub(r'\s+', ' ', compact).strip(' .,-_')
         if not compact or compact.isdigit():
             return None
@@ -201,6 +227,7 @@ class TransferEntityService:
         candidate = AMOUNT_HINT_PATTERN.sub(' ', candidate)
         candidate = RECIPIENT_FILLER_PATTERN.sub(' ', candidate)
         candidate = PUNCTUATION_PATTERN.sub(' ', candidate)
+        candidate = self._strip_request_prefix(candidate)
         filtered_tokens = []
         for token in candidate.split():
             normalized = token.lower()
@@ -215,30 +242,49 @@ class TransferEntityService:
 
     def extract(self, text: str) -> dict:
         self._ensure_initialized()
+        extractor_status = self.get_status()
 
         message = re.sub(r'\s+', ' ', text.strip())
         model_entities = self._model_extract(message)
 
-        amount_text = self._pick_first(model_entities.get('amount')) or self._find_amount_hint(message)
-        account_number = self._normalize_account_number(
-            self._pick_first(model_entities.get('receiver_hr')) or self._find_account_hint(message)
-        )
-        recipient_name = self._clean_recipient_name(self._pick_first(model_entities.get('receiver_name')))
-        if recipient_name is None:
+        model_amount_text = self._pick_first(model_entities.get('amount'))
+        amount_text = model_amount_text
+        if amount_text is None and not TRANSFER_ENTITY_MODEL_ONLY:
+            amount_text = self._find_amount_hint(message)
+
+        model_account_number = self._normalize_account_number(self._pick_first(model_entities.get('receiver_hr')))
+        account_number = model_account_number
+        if account_number is None and not TRANSFER_ENTITY_MODEL_ONLY:
+            account_number = self._normalize_account_number(self._find_account_hint(message))
+
+        model_recipient_name = self._clean_recipient_name(self._pick_first(model_entities.get('receiver_name')))
+        recipient_name = model_recipient_name
+        if recipient_name is None and not TRANSFER_ENTITY_MODEL_ONLY:
             recipient_name = self._heuristic_recipient_name(message, account_number, amount_text)
+
+        model_currency = self._normalize_currency(self._pick_first(model_entities.get('currency')))
+
+        slot_sources = {
+            'amount': 'model' if model_amount_text else ('regex' if amount_text else None),
+            'account_number': 'model' if model_account_number else ('regex' if account_number else None),
+            'recipient_name': 'model' if model_recipient_name else ('heuristic' if recipient_name else None),
+            'currency': 'model' if model_currency else None,
+        }
 
         return {
             'amount': self._parse_amount_value(amount_text),
             'amount_text': amount_text,
             'recipient_name': recipient_name,
             'account_number': account_number,
-            'currency': self._normalize_currency(self._pick_first(model_entities.get('currency'))),
+            'currency': model_currency,
             'raw_entities': model_entities,
+            'slot_sources': slot_sources,
+            'extractor_status': extractor_status,
         }
 
     def get_status(self) -> dict:
-        return dict(self._status or {
-            'mode': 'not_initialized',
-            'working': False,
-            'detail': f'{TRANSFER_ENTITY_MODEL_NAME} will load on the first transfer request.',
-        })
+        return dict(self._status or self._status_payload(
+            mode='not_initialized',
+            working=False,
+            detail=f'{TRANSFER_ENTITY_MODEL_NAME} will load on the first transfer request.',
+        ))
