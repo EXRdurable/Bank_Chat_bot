@@ -41,8 +41,10 @@ export default function Login() {
       setAuthToken(data.access_token);
       const me = await authAPI.me();
       login(me.data, data.access_token);
+      // Popup message shown after a successful login.
       toast.success(`Welcome back, ${me.data.first_name || me.data.user_name || form.username}!`);
     } catch (err) {
+      // Popup message shown when login fails.
       toast.error(getApiErrorMessage(err, 'Login failed.'));
     } finally {
       setLoading(false);
@@ -59,8 +61,10 @@ export default function Login() {
       setAuthToken(data.access_token);
       const me = await authAPI.me();
       login(me.data, data.access_token);
+      // Popup message shown after account creation and auto-login.
       toast.success('Account created! Welcome to BankBot.');
     } catch (err) {
+      // Popup message shown when registration fails.
       toast.error(getApiErrorMessage(err, 'Registration failed.'));
     } finally {
       setLoading(false);
@@ -114,11 +118,11 @@ export default function Login() {
             <div className={styles.row}>
               <div className={styles.field}>
                 <label>First Name</label>
-                <input name="first_name" value={form.first_name} onChange={handle} placeholder="John" required />
+                <input name="first_name" value={form.first_name} onChange={handle} placeholder="Enter first name" required />
               </div>
               <div className={styles.field}>
                 <label>Last Name</label>
-                <input name="last_name" value={form.last_name} onChange={handle} placeholder="Doe" required />
+                <input name="last_name" value={form.last_name} onChange={handle} placeholder="Enter last name" required />
               </div>
             </div>
             <div className={styles.field}>
@@ -127,15 +131,15 @@ export default function Login() {
             </div>
             <div className={styles.field}>
               <label>Email</label>
-              <input name="email" type="email" value={form.email} onChange={handle} placeholder="john@example.com" required />
+              <input name="email" type="email" value={form.email} onChange={handle} placeholder="Enter email address" required />
             </div>
             <div className={styles.field}>
               <label>Phone</label>
-              <input name="phone" value={form.phone} onChange={handle} placeholder="9800000001" required />
+              <input name="phone" value={form.phone} onChange={handle} placeholder="Enter phone number" required />
             </div>
             <div className={styles.field}>
               <label>Password</label>
-              <input name="password" type="password" value={form.password} onChange={handle} placeholder="password" required />
+              <input name="password" type="password" value={form.password} onChange={handle} placeholder="Enter password" required />
             </div>
             <button className={styles.submitBtn} type="submit" disabled={loading}>
               {loading ? 'Creating Account...' : 'Create Account'}

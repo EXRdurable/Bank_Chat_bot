@@ -5,7 +5,7 @@ from pydantic import BaseModel, Field
 
 class RegisterRequest(BaseModel):
     username: str
-    password: str = Field(min_length=6)
+    password: str
     first_name: str
     last_name: str
     email: str
@@ -40,7 +40,7 @@ class UserResponse(BaseModel):
 
 class ChangePasswordRequest(BaseModel):
     current_password: str
-    new_password: str = Field(min_length=6)
+    new_password: str
 
 
 class ChangePinRequest(BaseModel):

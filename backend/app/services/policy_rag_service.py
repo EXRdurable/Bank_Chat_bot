@@ -9,8 +9,10 @@ from app.db import fetch_all
 
 class PolicyRAGService:
     STOPWORDS = {
-        'a', 'an', 'and', 'are', 'can', 'for', 'from', 'give', 'i', 'is', 'me',
-        'of', 'on', 'please', 'policy', 'show', 'tell', 'the', 'to', 'what',
+        'a', 'am', 'an', 'and', 'are', 'can', 'could', 'couldnt', 'find', 'for',
+        'from', 'give', 'i', 'in', 'is', 'it', 'me', 'morning', 'my', 'of',
+        'on', 'please', 'policy', 'show', 'tell', 'that', 'the', 'this', 'to',
+        'up', 'what', 'your',
     }
 
     def _tokens(self, text: str) -> list[str]:
@@ -42,15 +44,40 @@ class PolicyRAGService:
 
         return score
 
-    def retrieve_context(self, question: str, limit: int = 3) -> list[dict]:
+    def retrieve_context(self, question: str, limit: int = 3, min_score: int = 1) -> list[dict]:
         policies = fetch_all('SELECT * FROM bank_policies ORDER BY sn ASC')
         scored = [(self._score(question, item), item) for item in policies]
-        ranked = [item for score, item in sorted(scored, key=lambda pair: pair[0], reverse=True) if score > 0]
+        ranked = [item for score, item in sorted(scored, key=lambda pair: pair[0], reverse=True) if score >= min_score]
         return ranked[:limit]
+
+    def _topic_overlap(self, question: str, policy: dict) -> int:
+        question_tokens = set(self._tokens(question))
+        topic_tokens = set(self._tokens(policy['policy_topic']))
+        return len(question_tokens & topic_tokens)
+
+    def _narrow_context_to_specific_topic(self, question: str, context: list[dict]) -> list[dict]:
+        if len(context) <= 1:
+            return context
+
+        ranked_by_topic = sorted(
+            ((self._topic_overlap(question, policy), policy) for policy in context),
+            key=lambda pair: pair[0],
+            reverse=True,
+        )
+        best_overlap, best_policy = ranked_by_topic[0]
+        if best_overlap > 0 and all(best_overlap > overlap for overlap, _ in ranked_by_topic[1:]):
+            return [best_policy]
+        return context
 
     def _needs_claim_verification(self, question: str) -> bool:
         text = question.lower()
         markers = (
+            'i am sure',
+            'im sure',
+            "i'm sure",
+            'i think',
+            'i believe',
+            'i know',
             'is it true',
             'is that true',
             'is that correct',
@@ -63,7 +90,38 @@ class PolicyRAGService:
             'i heard',
             'is it false',
         )
-        return any(marker in text for marker in markers)
+        if any(marker in text for marker in markers):
+            return True
+        return bool(re.search(r'\b(?:is|are|was|were)\s+(?:only\s+|just\s+|about\s+)?\d+(?:\.\d+)?\s*(?:%|percent|percentage)\b', text))
+
+    def _percentage_claims(self, question: str) -> list[float]:
+        matches = re.findall(r'\b(\d+(?:\.\d+)?)\s*(?:%|percent|percentage)\b', question.lower())
+        return [float(value) for value in matches]
+
+    def _percentage_values(self, text: str) -> list[float]:
+        matches = re.findall(r'\b(\d+(?:\.\d+)?)\s*%', str(text).lower())
+        matches.extend(re.findall(r'\b(\d+(?:\.\d+)?)\s*percent\b', str(text).lower()))
+        return [float(value) for value in matches]
+
+    def _local_claim_verdict(self, question: str, context: list[dict]) -> str | None:
+        if not context or not self._needs_claim_verification(question):
+            return None
+
+        claimed_percentages = self._percentage_claims(question)
+        if not claimed_percentages:
+            return None
+
+        policy_percentages: list[float] = []
+        for item in context:
+            policy_percentages.extend(self._percentage_values(item.get('policy_description', '')))
+
+        if not policy_percentages:
+            return None
+
+        for claimed in claimed_percentages:
+            if any(abs(claimed - policy_value) < 0.001 for policy_value in policy_percentages):
+                return 'supported'
+        return 'unsupported'
 
     def _build_sources(self, context: list[dict]) -> str:
         if not context:
@@ -225,10 +283,10 @@ class PolicyRAGService:
         return f'{prefix}\n\n{body.strip()}\n\nSources:\n{sources.strip()}'
 
     def answer_question(self, question: str) -> dict:
-        context = self.retrieve_context(question)
+        context = self._narrow_context_to_specific_topic(question, self.retrieve_context(question))
         grounded_answer = self._build_grounded_answer(context)
         natural_answer = self._ollama_rewrite(question, context, grounded_answer)
-        claim_verdict = self._ollama_claim_verdict(question, context, grounded_answer)
+        claim_verdict = self._local_claim_verdict(question, context) or self._ollama_claim_verdict(question, context, grounded_answer)
         response = grounded_answer
         if natural_answer and self._ollama_verify(question, context, grounded_answer, natural_answer):
             response = natural_answer

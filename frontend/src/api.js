@@ -69,6 +69,8 @@ export const settingsAPI = {
 export const adminAPI = {
   getUsers: () =>
     remoteApi.get('/admin/users'),
+  setUserActive: (userId, isActive) =>
+    remoteApi.patch(`/admin/users/${userId}/active`, { is_active: isActive }),
   deleteUser: (userId) =>
     remoteApi.delete(`/admin/users/${userId}`),
   getTickets: () =>

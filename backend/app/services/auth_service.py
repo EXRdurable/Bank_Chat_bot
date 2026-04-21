@@ -6,7 +6,13 @@ from app.core.security import create_access_token, generate_account_number, hash
 from app.db import execute, fetch_one
 
 
+
+
 class AuthService:
+    def _validate_password_length(self, password: str) -> None:
+        if len(password) < 6:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail='Password minimum 6 character')
+
     def serialize_user(self, user: dict) -> dict:
         return {
             'id': user['id'],
@@ -31,6 +37,7 @@ class AuthService:
         return fetch_one('SELECT * FROM users WHERE id = ?', (user_id,))
 
     def register(self, payload: dict) -> dict:
+        self._validate_password_length(payload['password'])
         if self.get_user_by_username(payload['username']):
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail='Username already exists.')
         if fetch_one('SELECT id FROM users WHERE email = ?', (payload['email'],)):
@@ -69,11 +76,15 @@ class AuthService:
         if not user or not verify_secret(password, user['password_hash']):
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail='Invalid username or password.')
         if not user['is_active']:
-            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail='User account is inactive.')
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail='User access is denied. If help required call:- "970******"',
+            )
         access_token = create_access_token({'sub': str(user['id']), 'role': user['role']})
         return {'access_token': access_token, 'token_type': 'bearer'}
 
     def change_password(self, user: dict, current_password: str, new_password: str) -> dict:
+        self._validate_password_length(new_password)
         if not verify_secret(current_password, user['password_hash']):
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail='Current password is incorrect')
         if current_password == new_password:

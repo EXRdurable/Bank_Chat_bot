@@ -159,7 +159,7 @@
 
 .statsGrid {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(3, 1fr);
   gap: 16px;
 }
 
@@ -429,7 +429,7 @@
 
 .table {
   width: 100%;
-  min-width: 980px;
+  min-width: 1120px;
   border-collapse: collapse;
 }
 
@@ -473,6 +473,28 @@
   display: flex;
   gap: 6px;
   flex-wrap: wrap;
+}
+
+.statusSelect {
+  width: 124px;
+  padding: 9px 12px;
+  border: 1.5px solid var(--slate-200);
+  border-radius: var(--radius-md);
+  background: var(--white);
+  color: var(--slate-900);
+  font-family: inherit;
+  font-size: 13px;
+  outline: none;
+}
+
+.statusSelect:focus {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 3px rgba(15, 118, 110, 0.1);
+}
+
+.statusSelect:disabled {
+  opacity: 0.65;
+  cursor: not-allowed;
 }
 
 /* ── Status Badges ── */

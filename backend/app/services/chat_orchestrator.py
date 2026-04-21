@@ -58,6 +58,46 @@ class ChatOrchestrator:
         'support ticket please',
     }
     NEGATIVE_MESSAGES = {'no', 'n', 'cancel', 'stop', 'no thanks', 'no thank you', 'not now'}
+    SIMPLE_RECIPIENT_BLOCKLIST = {
+        'balance',
+        'history',
+        'statement',
+        'policy',
+        'policies',
+        'help',
+        'support',
+        'ticket',
+        'loan',
+        'card',
+        'password',
+        'pin',
+        'problem',
+        'issue',
+        'complaint',
+        'yes',
+        'yeah',
+        'yep',
+        'okay',
+        'ok',
+    }
+    SINGLE_CANDIDATE_CONFIRMATIONS = {
+        'yes',
+        'y',
+        'yeah',
+        'yah',
+        'yep',
+        'yup',
+        'ok',
+        'okay',
+        'sure',
+        'confirm',
+        'continue',
+        'use it',
+        'use this',
+        'yes please',
+        'please do',
+        'go ahead',
+    }
 
     def __init__(self) -> None:
         self.balance_service = BalanceService()
@@ -185,6 +225,58 @@ class ChatOrchestrator:
             },
         }
 
+    def _candidate_reply_matches(self, message: str, candidates: list[dict]) -> bool:
+        if not candidates:
+            return False
+        text = self._normalize_message(message)
+        if not text:
+            return False
+        if text.isdigit() and 0 < int(text) <= len(candidates):
+            return True
+        if len(candidates) == 1 and text in self.SINGLE_CANDIDATE_CONFIRMATIONS:
+            return True
+        for candidate in candidates:
+            options = {
+                self._normalize_message(str(candidate.get('username') or '')),
+                self._normalize_message(str(candidate.get('display_name') or '')),
+                re.sub(r'\D', '', str(candidate.get('account_number') or '')),
+            }
+            if text in options:
+                return True
+        return False
+
+    def _looks_like_simple_recipient_reply(self, message: str) -> bool:
+        cleaned = message.strip()
+        if not cleaned or len(cleaned) > 80:
+            return False
+
+        digits = re.sub(r'\D', '', cleaned)
+        if 8 <= len(digits) <= 20:
+            return True
+
+        name_candidate = cleaned.lstrip('@')
+        normalized = self._normalize_message(name_candidate)
+        tokens = normalized.split()
+        if not (1 <= len(tokens) <= 4):
+            return False
+        if any(token in self.SIMPLE_RECIPIENT_BLOCKLIST for token in tokens):
+            return False
+        return bool(re.fullmatch(r'[a-z][a-z0-9 ._-]*', name_candidate.strip().lower()))
+
+    def _is_pending_transfer_slot_reply(self, message: str, pending_state: dict) -> bool:
+        data = pending_state.get('data') or {}
+        requested_slot = data.get('requested_slot')
+        if requested_slot == 'amount':
+            slots = self.transaction_service.extract_transfer_slots(message, requested_slot=requested_slot)
+            return slots.get('amount') is not None
+        if requested_slot == 'recipient':
+            candidates = data.get('candidate_recipients') or []
+            return (
+                self._candidate_reply_matches(message, candidates)
+                or self._looks_like_simple_recipient_reply(message)
+            )
+        return False
+
     def _handle_pending_state(
         self,
         user: dict,
@@ -211,7 +303,11 @@ class ChatOrchestrator:
         if pending_state['kind'] == 'transaction_slot_filling':
             self._emit_progress(request_id, 'pending_transfer_review', 'Reviewing pending transfer details')
             prediction = self.classify_intent(message)
-            if text not in {'cancel', 'stop', 'no', 'n'} and prediction['intent'] not in {'transaction_send', 'fallback'}:
+            if (
+                text not in {'cancel', 'stop', 'no', 'n'}
+                and prediction['intent'] not in {'transaction_send', 'fallback'}
+                and not self._is_pending_transfer_slot_reply(message, pending_state)
+            ):
                 return self._pending_slot_message(pending_state)
             return self.transaction_service.continue_transfer(user, pending_state, message)
         if pending_state['kind'] == 'help_followup':
@@ -346,7 +442,8 @@ class ChatOrchestrator:
             return self.policy_rag_service.answer_question(message)
         if intent == 'help_general':
             self._emit_progress(request_id, 'help_lookup', 'Looking up support guidance')
-            result = self.help_service.answer_help_question(message, prediction.get('fine_label'))
+            policy_context = self.policy_rag_service.retrieve_context(message, limit=2, min_score=2)
+            result = self.help_service.answer_help_question(message, prediction.get('fine_label'), policy_context)
             if result['data'] and result['data'].get('offer_ticket'):
                 help_item = result['data'].get('help_item') or {}
                 self._emit_progress(request_id, 'followup_state_save', 'Saving follow-up state')

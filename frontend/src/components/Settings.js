@@ -65,6 +65,7 @@ export default function Settings() {
     event.preventDefault();
 
     if (passwordForm.new_password !== passwordForm.confirm_password) {
+      // Popup validation message shown when password confirmation does not match.
       toast.error('New password and confirmation do not match.');
       return;
     }
@@ -80,8 +81,10 @@ export default function Settings() {
         new_password: '',
         confirm_password: '',
       });
+      // Popup message shown after a successful password update.
       toast.success(data.message || 'Password updated successfully.');
     } catch (err) {
+      // Popup message shown when password update fails.
       toast.error(getApiErrorMessage(err, 'Password update failed.'));
     } finally {
       setSavingPassword(false);
@@ -92,6 +95,7 @@ export default function Settings() {
     event.preventDefault();
 
     if (pinForm.new_pin !== pinForm.confirm_pin) {
+      // Popup validation message shown when PIN confirmation does not match.
       toast.error('New PIN and confirmation do not match.');
       return;
     }
@@ -110,8 +114,10 @@ export default function Settings() {
         new_pin: '',
         confirm_pin: '',
       });
+      // Popup message shown after a successful PIN update.
       toast.success(data.message || 'PIN updated successfully.');
     } catch (err) {
+      // Popup message shown when PIN update fails.
       toast.error(getApiErrorMessage(err, 'PIN update failed.'));
     } finally {
       setSavingPin(false);

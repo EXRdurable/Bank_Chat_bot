@@ -75,13 +75,26 @@ function getDefaultTicketForm(users, currentUserId) {
   };
 }
 
+function getUserStatus(user) {
+  return user.is_active ? 'active' : 'inactive';
+}
+
+function buildUserStatusDrafts(users) {
+  return users.reduce((drafts, item) => ({
+    ...drafts,
+    [item.id]: getUserStatus(item),
+  }), {});
+}
+
 export default function AdminDashboard() {
   const { user, logout } = useAuth();
   const [activePage, setActivePage] = useState('overview');
   const [users, setUsers] = useState([]);
+  const [userStatusDrafts, setUserStatusDrafts] = useState({});
   const [tickets, setTickets] = useState([]);
   const [policies, setPolicies] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [savingStatusUserId, setSavingStatusUserId] = useState(null);
   const [savingTicket, setSavingTicket] = useState(false);
   const [savingPolicy, setSavingPolicy] = useState(false);
   const [editingTicketId, setEditingTicketId] = useState(null);
@@ -99,12 +112,14 @@ export default function AdminDashboard() {
       ]);
       const nextUsers = usersResponse.data || [];
       setUsers(nextUsers);
+      setUserStatusDrafts(buildUserStatusDrafts(nextUsers));
       setTickets(ticketsResponse.data || []);
       setPolicies(policiesResponse.data || []);
       setTicketForm((current) => (
         current.user_id ? current : getDefaultTicketForm(nextUsers, user.id)
       ));
     } catch (err) {
+      // Popup message shown when admin dashboard data cannot be loaded.
       toast.error(getApiErrorMessage(err, 'Failed to load admin dashboard data.'));
     } finally {
       setLoading(false);
@@ -117,6 +132,7 @@ export default function AdminDashboard() {
 
   const dashboardStats = useMemo(() => {
     const configuredPins = users.filter((item) => item.has_pin).length;
+    const activeUsers = users.filter((item) => item.is_active).length;
     const totalBalance = users.reduce((sum, item) => (
       sum + Number(item.balance ?? item.account_balance ?? 0)
     ), 0);
@@ -124,6 +140,8 @@ export default function AdminDashboard() {
 
     return {
       totalUsers: users.length,
+      activeUsers,
+      inactiveUsers: users.length - activeUsers,
       configuredPins,
       totalPolicies: policies.length,
       openTickets,
@@ -160,21 +178,59 @@ export default function AdminDashboard() {
     setEditingPolicySn(null);
   };
 
+  const getDraftStatus = (item) => userStatusDrafts[item.id] || getUserStatus(item);
+
+  const isStatusChanged = (item) => getDraftStatus(item) !== getUserStatus(item);
+
+  const handleUserStatusChange = (userId, nextStatus) => {
+    // The admin table displays status, while the backend still stores is_active.
+    setUserStatusDrafts((current) => ({
+      ...current,
+      [userId]: nextStatus,
+    }));
+  };
+
+  const handleUserStatusSave = async (item) => {
+    const nextStatus = getDraftStatus(item);
+    const nextIsActive = nextStatus === 'active';
+    const username = item.user_name || item.username;
+
+    setSavingStatusUserId(item.id);
+    try {
+      await adminAPI.setUserActive(item.id, nextIsActive);
+      // Popup message shown after saving active or inactive user status.
+      toast.success(`User "${username}" status saved as ${nextStatus}.`);
+      if (Number(item.id) === Number(user.id) && !nextIsActive) {
+        logout();
+        return;
+      }
+      await loadDashboardData();
+    } catch (err) {
+      // Popup message shown when user status save fails.
+      toast.error(getApiErrorMessage(err, 'Failed to update user status.'));
+    } finally {
+      setSavingStatusUserId(null);
+    }
+  };
+
   const handleTicketSubmit = async (event) => {
     event.preventDefault();
     setSavingTicket(true);
     try {
       if (editingTicketId) {
         await adminAPI.updateTicket(editingTicketId, ticketForm);
+        // Popup message shown after a successful ticket update.
         toast.success(`Ticket #${editingTicketId} updated.`);
       } else {
         await adminAPI.createTicket(ticketForm);
+        // Popup message shown after a successful ticket creation.
         toast.success('Ticket created successfully.');
       }
       resetTicketForm();
       await loadDashboardData();
       setActivePage('tickets');
     } catch (err) {
+      // Popup message shown when ticket creation or update fails.
       toast.error(getApiErrorMessage(err, 'Ticket action failed.'));
     } finally {
       setSavingTicket(false);
@@ -187,15 +243,18 @@ export default function AdminDashboard() {
     try {
       if (editingPolicySn) {
         await adminAPI.updatePolicy(editingPolicySn, policyForm);
+        // Popup message shown after a successful policy update.
         toast.success(`Policy #${editingPolicySn} updated.`);
       } else {
         await adminAPI.createPolicy(policyForm);
+        // Popup message shown after a successful policy creation.
         toast.success('Policy created successfully.');
       }
       resetPolicyForm();
       await loadDashboardData();
       setActivePage('policies');
     } catch (err) {
+      // Popup message shown when policy creation or update fails.
       toast.error(getApiErrorMessage(err, 'Policy action failed.'));
     } finally {
       setSavingPolicy(false);
@@ -203,12 +262,14 @@ export default function AdminDashboard() {
   };
 
   const handleDeleteUser = async (userId, username) => {
+    // Browser confirmation popup shown before deleting a user.
     const confirmed = window.confirm(`Remove user "${username}"?`);
     if (!confirmed) {
       return;
     }
     try {
       await adminAPI.deleteUser(userId);
+      // Popup message shown after a successful user removal.
       toast.success(`User "${username}" removed.`);
       if (Number(userId) === Number(user.id)) {
         logout();
@@ -216,40 +277,47 @@ export default function AdminDashboard() {
       }
       await loadDashboardData();
     } catch (err) {
+      // Popup message shown when user removal fails.
       toast.error(getApiErrorMessage(err, 'Failed to remove user.'));
     }
   };
 
   const handleDeleteTicket = async (ticketId) => {
+    // Browser confirmation popup shown before deleting a ticket.
     const confirmed = window.confirm(`Delete ticket #${ticketId}?`);
     if (!confirmed) {
       return;
     }
     try {
       await adminAPI.deleteTicket(ticketId);
+      // Popup message shown after a successful ticket deletion.
       toast.success(`Ticket #${ticketId} deleted.`);
       if (Number(editingTicketId) === Number(ticketId)) {
         resetTicketForm();
       }
       await loadDashboardData();
     } catch (err) {
+      // Popup message shown when ticket deletion fails.
       toast.error(getApiErrorMessage(err, 'Failed to delete ticket.'));
     }
   };
 
   const handleDeletePolicy = async (sn) => {
+    // Browser confirmation popup shown before deleting a policy.
     const confirmed = window.confirm(`Delete policy #${sn}?`);
     if (!confirmed) {
       return;
     }
     try {
       await adminAPI.deletePolicy(sn);
+      // Popup message shown after a successful policy deletion.
       toast.success(`Policy #${sn} deleted.`);
       if (Number(editingPolicySn) === Number(sn)) {
         resetPolicyForm();
       }
       await loadDashboardData();
     } catch (err) {
+      // Popup message shown when policy deletion fails.
       toast.error(getApiErrorMessage(err, 'Failed to delete policy.'));
     }
   };
@@ -281,12 +349,6 @@ export default function AdminDashboard() {
   const renderOverviewPage = () => (
     <section className={styles.pageStack}>
       <section className={styles.statsGrid}>
-        <article className={styles.statCard}>
-          <p className={styles.statLabel}>Application Mode</p>
-          <p className={styles.statValue}>Remote API</p>
-          <p className={styles.statMeta}>Connected to live backend</p>
-        </article>
-
         <article className={styles.statCard}>
           <p className={styles.statLabel}>Total Users</p>
           <p className={styles.statValue}>{loading ? '...' : dashboardStats.totalUsers}</p>
@@ -369,11 +431,13 @@ export default function AdminDashboard() {
         <div>
           <h2 className={styles.panelTitle}>Users Table</h2>
           <p className={styles.sectionText}>
-            Remove users from the system.
+            Update user status or remove users from the system.
           </p>
         </div>
         <div className={styles.miniStats}>
           <span className={styles.metric}>Users: {dashboardStats.totalUsers}</span>
+          <span className={styles.metric}>Active: {dashboardStats.activeUsers}</span>
+          <span className={styles.metric}>Inactive: {dashboardStats.inactiveUsers}</span>
           <span className={styles.metric}>PINs: {dashboardStats.configuredPins}</span>
           <span className={styles.metric}>Balance: NRS {formatCurrency(dashboardStats.totalBalance)}</span>
         </div>
@@ -390,13 +454,14 @@ export default function AdminDashboard() {
               <th>Phone</th>
               <th>Account Number</th>
               <th>Balance</th>
+              <th>Status</th>
               <th>Actions</th>
             </tr>
           </thead>
           <tbody>
             {!loading && users.length === 0 && (
               <tr>
-                <td colSpan="8" className={styles.emptyCell}>No users found.</td>
+                <td colSpan="9" className={styles.emptyCell}>No users found.</td>
               </tr>
             )}
             {users.map((item) => (
@@ -409,13 +474,34 @@ export default function AdminDashboard() {
                 <td>{item.account_number || '-'}</td>
                 <td>NRS {formatCurrency(item.balance ?? item.account_balance ?? 0)}</td>
                 <td>
-                  <button
-                    className={styles.dangerBtn}
-                    type="button"
-                    onClick={() => handleDeleteUser(item.id, item.user_name || item.username)}
+                  <select
+                    className={styles.statusSelect}
+                    value={getDraftStatus(item)}
+                    disabled={savingStatusUserId === item.id}
+                    onChange={(event) => handleUserStatusChange(item.id, event.target.value)}
                   >
-                    Remove
-                  </button>
+                    <option value="active">active</option>
+                    <option value="inactive">inactive</option>
+                  </select>
+                </td>
+                <td>
+                  <div className={styles.actionGroup}>
+                    <button
+                      className={styles.secondaryBtn}
+                      type="button"
+                      disabled={savingStatusUserId === item.id || !isStatusChanged(item)}
+                      onClick={() => handleUserStatusSave(item)}
+                    >
+                      {savingStatusUserId === item.id ? 'Saving...' : 'Save'}
+                    </button>
+                    <button
+                      className={styles.dangerBtn}
+                      type="button"
+                      onClick={() => handleDeleteUser(item.id, item.user_name || item.username)}
+                    >
+                      Remove
+                    </button>
+                  </div>
                 </td>
               </tr>
             ))}

@@ -420,6 +420,7 @@ export default function ChatWindow() {
     });
 
     if (reason === 'automatic') {
+      // Popup message shown when the chat resets after inactivity.
       toast.info('Started a new chat after 15 minutes of inactivity.');
     }
   }, [scrollMessagesToBottom, user]);
@@ -544,16 +545,19 @@ export default function ChatWindow() {
           const accountSuffix = data.data.recipient_account_number
             ? ` (A/C: ${data.data.recipient_account_number})`
             : '';
+          // Popup message shown after a successful money transfer.
           toast.success(`Sent NRS ${data.data.amount} to ${data.data.recipient}${accountSuffix}`);
           await refreshUserInfo(true);
         }
         break;
       case 'send_money_confirm':
       case 'pin_setup_required':
+        // Popup message shown for transfer confirmation or PIN setup prompts.
         toast.info(data.response);
         break;
       case 'support_ticket':
         if (data.data?.ticket_id) {
+          // Popup message shown after the chatbot creates a support ticket.
           toast.success(`Support ticket #${data.data.ticket_id} created.`);
         }
         break;
@@ -652,6 +656,7 @@ export default function ChatWindow() {
         progressSteps: [],
         status: null,
       });
+      // Popup message shown when sending a chat message fails.
       toast.error(message);
     } finally {
       closeProgressStream();
